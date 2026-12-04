@@ -1,0 +1,30 @@
+"""Authorization runs in PBMP code, before any tool call."""
+
+from pbmp_agent.definitions import BOUND_INTENTION_TOOLS, AgentDefinition, specialist_for
+from pbmp_agent.intention import StructuredIntention, UserContext
+
+
+class AuthorizationError(PermissionError):
+    pass
+
+
+def require_user(user: UserContext) -> None:
+    if not user.user_id.strip() or not user.society_id.strip():
+        raise AuthorizationError("Authenticated user id and society id are required.")
+
+
+def authorize(user: UserContext, intention: StructuredIntention) -> AgentDefinition:
+    require_user(user)
+    agent = specialist_for(intention.intention)
+    if agent is None:
+        raise AuthorizationError(f"No PBMP agent is defined for {intention.intention}.")
+    if not agent.tools_bound:
+        raise AuthorizationError(
+            f"{agent.agent_id} {agent.name} is defined, and its tools are not bound to a PBMP function yet."
+        )
+    tool = BOUND_INTENTION_TOOLS.get(intention.intention)
+    if tool is None or tool not in agent.tools:
+        raise AuthorizationError(f"{agent.agent_id} is not allowed to run {intention.intention}.")
+    if intention.intention == "get_project" and not (intention.project_id or "").strip():
+        raise AuthorizationError("A project id is required. Call list_projects and use an id from that list.")
+    return agent

@@ -1717,6 +1717,98 @@ export function registerAiRoutes(app) {
     res.json(rows.map(mapConversation))
   })
 
+  async function askAgent(message, threadId) {
+    const token = String(process.env.PBMP_AGENT_TOKEN || '').trim()
+    const base = String(process.env.PBMP_AGENT_URL || 'http://127.0.0.1:8091').replace(/\/$/, '')
+    if (!token) return { status: 503, body: { handled: false, error: 'PBMP_AGENT_TOKEN is not set' } }
+    try {
+      const upstream = await fetch(`${base}/intentions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          message,
+          user_id: String(process.env.PBMP_CHANNEL_USER_ID || 'desktop').trim(),
+          society_id: String(process.env.PBMP_CHANNEL_SOCIETY_ID || 'local').trim(),
+          thread_id: threadId || String(process.env.PBMP_CHANNEL_USER_ID || 'desktop').trim(),
+        }),
+      })
+      const body = await upstream.json().catch(() => ({}))
+      if (!upstream.ok) {
+        return { status: upstream.status, body: { handled: false, error: body.detail || body.error || 'Agent request failed' } }
+      }
+      return { status: 200, body }
+    } catch {
+      return { status: 503, body: { handled: false, error: 'PBMP agent service is not running' } }
+    }
+  }
+
+  app.post('/api/ai/intentions', async (req, res) => {
+    const message = String(req.body?.message || '').trim()
+    if (!message) return res.status(400).json({ error: 'Message is required' })
+    const asked = await askAgent(message, req.body?.conversationId)
+    if (asked.status !== 200) return res.status(asked.status).json(asked.body)
+    const body = asked.body
+    const handled = body.intention === 'list_projects' || body.intention === 'get_project' || Boolean(body.tool)
+    if (!handled) return res.json({ handled: false })
+
+    let convoId = req.body?.conversationId || null
+    if (!convoId && req.body?.projectId) {
+      const created = await createConversation({
+        projectId: req.body.projectId,
+        canvasSlug: req.body.canvasSlug,
+        tabSlug: req.body.tabSlug,
+        subtabSlug: req.body.subtabSlug,
+        agentSlug: req.body.agentSlug,
+        title: message.slice(0, 80),
+        temporary: Boolean(req.body.temporary),
+      })
+      convoId = created.id
+    }
+    const messageId = randomUUID()
+    if (convoId) {
+      await pool.query(
+        `INSERT INTO ai_messages (id, conversation_id, role, text) VALUES (?,?,?,?)`,
+        [randomUUID(), convoId, 'user', message],
+      )
+      await pool.query(
+        `INSERT INTO ai_messages (id, conversation_id, role, text) VALUES (?,?,?,?)`,
+        [messageId, convoId, 'assistant', String(body.response || '')],
+      )
+    }
+    res.json({
+      handled: true,
+      conversationId: convoId,
+      messageId,
+      agentId: body.agent_id || null,
+      intention: body.intention || null,
+      authorized: Boolean(body.authorized),
+      tool: body.tool || null,
+      response: body.response || '',
+    })
+  })
+
+  app.post('/api/channels/whatsapp', async (req, res) => {
+    const message = String(req.body?.message || req.body?.text || '').trim()
+    if (!message) return res.status(400).json({ error: 'Message is required' })
+    const sender = String(req.body?.from || req.body?.user_id || 'whatsapp').replace(/[^\w.+-]/g, '').slice(0, 80)
+    const asked = await askAgent(message, `whatsapp:${sender || 'unknown'}`)
+    if (asked.status !== 200) return res.status(asked.status).json(asked.body)
+    const body = asked.body
+    const handled = body.intention === 'list_projects' || body.intention === 'get_project' || Boolean(body.tool)
+    if (!handled) return res.json({ handled: false })
+    res.json({
+      handled: true,
+      agentId: body.agent_id || null,
+      intention: body.intention || null,
+      authorized: Boolean(body.authorized),
+      tool: body.tool || null,
+      response: body.response || '',
+    })
+  })
+
   app.post('/api/ai/chat', async (req, res) => {
     const {
       conversationId,

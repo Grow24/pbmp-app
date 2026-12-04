@@ -1,0 +1,63 @@
+"""Call the existing PBMP canvas MCP server. This process does not write SQL."""
+
+import json
+import os
+from pathlib import Path
+
+from mcp import ClientSession
+from mcp.client.stdio import StdioServerParameters, stdio_client
+
+ALLOWED_ARGUMENTS = {
+    "list_projects": {"limit", "offset"},
+    "get_project": {"project_id"},
+}
+
+
+def _root() -> Path:
+    configured = os.environ.get("PBMP_ROOT", "").strip()
+    if configured:
+        return Path(configured)
+    here = Path(__file__).resolve()
+    for parent in here.parents:
+        if (parent / "server" / "mcp-pbmp.js").is_file():
+            return parent
+    return Path.cwd()
+
+
+def _tool_text(result) -> str:
+    parts: list[str] = []
+    for block in getattr(result, "content", None) or []:
+        text = getattr(block, "text", None)
+        if text:
+            parts.append(text)
+    body = "\n".join(parts).strip()
+    if getattr(result, "is_error", None) or getattr(result, "isError", False):
+        raise RuntimeError(body or "PBMP tool failed")
+    return body or "{}"
+
+
+async def call_pbmp_tool(name: str, arguments: dict) -> str:
+    allowed = ALLOWED_ARGUMENTS.get(name)
+    if allowed is None:
+        raise PermissionError(f"{name} is not a bound PBMP tool.")
+    payload = {key: arguments[key] for key in allowed if key in arguments and arguments[key] is not None}
+    script = _root() / "server" / "mcp-pbmp.js"
+    params = StdioServerParameters(
+        command=os.environ.get("PBMP_NODE", "node"),
+        args=[str(script)],
+        cwd=str(_root()),
+        env=os.environ.copy(),
+    )
+    async with stdio_client(params) as (read, write):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            result = await session.call_tool(name, payload)
+    return _tool_text(result)
+
+
+def parse_tool_json(body: str) -> dict:
+    try:
+        parsed = json.loads(body)
+    except json.JSONDecodeError:
+        return {"text": body}
+    return parsed if isinstance(parsed, dict) else {"value": parsed}

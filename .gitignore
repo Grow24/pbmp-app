@@ -27,3 +27,11 @@ dist-ssr
 # Tauri
 src-tauri/target/
 src-tauri/gen/
+
+# Python agent services
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+*.egg-info/
+build/

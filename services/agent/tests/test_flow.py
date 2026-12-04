@@ -1,0 +1,115 @@
+import asyncio
+import os
+
+import pytest
+from fastapi.testclient import TestClient
+
+from pbmp_agent.auth import AuthorizationError, authorize
+from pbmp_agent.definitions import bound_tool_names, specialist_for
+from pbmp_agent.graph import run_agent
+from pbmp_agent.intention import StructuredIntention, UserContext
+
+
+def test_only_existing_project_tools_are_bound():
+    assert bound_tool_names() == ["get_project", "list_projects"]
+    legal = specialist_for("retrieve_rights")
+    assert legal is not None
+    assert legal.agent_id == "AGT.001"
+    assert legal.tools_bound is False
+    assert specialist_for("retrieve_ticket_status").tools_bound is False
+    assert specialist_for("retrieve_dues").tools_bound is False
+    assert specialist_for("retrieve_governance_rule").agent_id == "AGT.004"
+
+
+def test_missing_user_is_denied_before_a_tool_exists():
+    with pytest.raises(AuthorizationError):
+        authorize(
+            UserContext(user_id="", society_id="soc-1"),
+            StructuredIntention(intention="list_projects"),
+        )
+
+
+def test_unbound_society_tool_cannot_be_selected_as_a_running_intention():
+    with pytest.raises(Exception):
+        StructuredIntention(intention="get_ticket_status")
+
+
+def test_list_projects_calls_only_the_bound_tool():
+    calls = []
+
+    async def fake_tool(name, arguments, user_id, society_id):
+        calls.append((name, arguments, user_id, society_id))
+        return '{"projects":[{"project_id":"alpha"}],"total":1}'
+
+    result = asyncio.run(run_agent(
+        "Please list projects",
+        "user-1",
+        "soc-1",
+        mode="deterministic",
+        call_tool=fake_tool,
+    ))
+    assert calls == [("list_projects", {"limit": 5, "offset": 0}, "user-1", "soc-1")]
+    assert result["authorized"] is True
+    assert result["agent_id"] == "AGT.005"
+    assert "alpha" in result["response"]
+    assert "get_sales" not in result["response"]
+
+
+def test_unknown_request_does_not_call_a_tool():
+    calls = []
+
+    async def fake_tool(name, arguments, user_id, society_id):
+        calls.append(name)
+        return "{}"
+
+    result = asyncio.run(run_agent(
+        "What are the society bye-laws?",
+        "user-1",
+        "soc-1",
+        mode="deterministic",
+        call_tool=fake_tool,
+    ))
+    assert calls == []
+    assert result["authorized"] is False
+    assert "not one PBMP can run" in result["response"]
+
+
+def test_get_project_without_an_id_does_not_call_a_tool():
+    calls = []
+
+    async def fake_tool(name, arguments, user_id, society_id):
+        calls.append(name)
+        return "{}"
+
+    result = asyncio.run(run_agent(
+        "Show the project",
+        "user-1",
+        "soc-1",
+        mode="deterministic",
+        call_tool=fake_tool,
+    ))
+    assert calls == []
+    assert result["authorized"] is False
+
+
+def test_channel_token_is_required(monkeypatch):
+    monkeypatch.setenv("PBMP_AGENT_TOKEN", "test-channel-token")
+    monkeypatch.setenv("PBMP_LLM_MODE", "deterministic")
+    from pbmp_agent.api import app
+
+    client = TestClient(app)
+    health = client.get("/health")
+    assert health.status_code == 200
+    assert "AGT.004" in health.json()["agents"]
+    denied = client.post("/intentions", json={"message": "list projects", "user_id": "user-1", "society_id": "soc-1"})
+    assert denied.status_code == 401
+    allowed = client.post(
+        "/intentions",
+        headers={"Authorization": "Bearer test-channel-token"},
+        json={"message": "list projects", "user_id": "", "society_id": "soc-1"},
+    )
+    assert allowed.status_code == 200
+    body = allowed.json()
+    assert body["authorized"] is False
+    assert body["tool"] is None
+    os.environ.pop("PBMP_AGENT_TOKEN", None)

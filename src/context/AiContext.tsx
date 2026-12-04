@@ -337,6 +337,42 @@ export function AiProvider({ children }: { children: ReactNode }) {
       }
 
       try {
+        let agentBody: { handled?: boolean; response?: string; conversationId?: string } | null = null
+        try {
+          const agentResponse = await fetch('/api/ai/intentions', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              conversationId: conversation?.id,
+              projectId: project.id,
+              canvasSlug: selectedId,
+              tabSlug,
+              subtabSlug,
+              agentSlug: usedAgent,
+              title: canvas?.title,
+              message: quoted,
+              temporary: conversation?.temporary || false,
+            }),
+          })
+          if (agentResponse.ok) agentBody = await agentResponse.json()
+        } catch {
+          agentBody = null
+        }
+        if (agentBody?.handled) {
+          setMessages((prev) =>
+            prev.map((item) => (item.id === assistantId ? { ...item, text: agentBody?.response || '' } : item)),
+          )
+          if (agentBody.conversationId && agentBody.conversationId !== conversation?.id) {
+            const detail = await aiApi.conversation(agentBody.conversationId)
+            setConversation(detail.conversation)
+            setConversations((prev) => {
+              if (prev.some((item) => item.id === detail.conversation.id)) return prev
+              return [detail.conversation, ...prev]
+            })
+          }
+          return
+        }
+
         const response = await fetch('/api/ai/chat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
