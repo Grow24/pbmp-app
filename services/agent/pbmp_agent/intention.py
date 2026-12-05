@@ -17,8 +17,23 @@ class StructuredIntention(BaseModel):
         "get_project_actuals",
         "get_project_risks",
         "get_project_benefits",
+        "retrieve_rights",
+        "retrieve_obligations",
+        "retrieve_bye_law",
+        "validate_rule",
+        "raise_ticket",
+        "retrieve_ticket_status",
+        "retrieve_dues",
+        "calculate_penalty",
+        "retrieve_payments",
+        "retrieve_governance_rule",
     ]
     project_id: str | None = None
+    title: str | None = None
+    ticket_id: str | None = None
+    unit_id: str | None = None
+    rule_id: str | None = None
+    topic: str | None = None
     limit: int = Field(default=5, ge=1, le=20)
     offset: int = Field(default=0, ge=0)
 
@@ -28,5 +43,10 @@ class IntentionProposal(BaseModel):
 
     intention: str
     project_id: str | None = None
+    title: str | None = None
+    ticket_id: str | None = None
+    unit_id: str | None = None
+    rule_id: str | None = None
+    topic: str | None = None
     limit: int | None = None
     offset: int | None = None

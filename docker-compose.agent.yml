@@ -105,6 +105,9 @@ services:
       PBMP_AGENT_TOKEN: ${PBMP_AGENT_TOKEN}
       PBMP_CHANNEL_USER_ID: ${PBMP_CHANNEL_USER_ID:-desktop}
       PBMP_CHANNEL_SOCIETY_ID: ${PBMP_CHANNEL_SOCIETY_ID:-local}
+      WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN:-}
+      WHATSAPP_TOKEN: ${WHATSAPP_TOKEN:-}
+      WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
     extra_hosts:
       - "host.containers.internal:host-gateway"
     expose:

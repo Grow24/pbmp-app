@@ -114,43 +114,252 @@ export async function ensureBusinessRecords() {
   `)
 
   const [existing] = await pool.query('SELECT slug FROM pbmp_projects WHERE slug = ? LIMIT 1', ['alpha'])
-  if (existing.length) return
+  if (!existing.length) {
+    await pool.query(
+      `INSERT INTO pbmp_projects
+        (slug, name, status, owner, summary, budget_amount, actual_cost, currency, schedule_variance_pct, funding_recommendation, data_as_of)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        'alpha',
+        'Project Alpha',
+        'active',
+        'Steering committee',
+        'Customer portal rebuild. The vendor milestone for the identity service is late.',
+        10000000,
+        7240000,
+        'INR',
+        -18,
+        'Continue, if the vendor-delay risk has an owner and a date.',
+        '2026-10-26',
+      ],
+    )
+    await pool.query(
+      `INSERT INTO pbmp_risks (project_slug, title, severity, owner, status, note) VALUES
+        ('alpha', 'Vendor delay', 'high', 'Vendor manager', 'open', 'Identity-service milestone is late.'),
+        ('alpha', 'Scope creep', 'medium', 'Product owner', 'open', 'Portal requests are still being added.'),
+        ('alpha', 'Steering pack not approved', 'medium', 'PMO', 'open', 'The latest pack is waiting on the committee.')`,
+    )
+    await pool.query(
+      `INSERT INTO pbmp_benefits (project_slug, title, amount, currency, note) VALUES
+        ('alpha', 'Expected benefit', 18.4, 'INR_CR', 'Benefit case stored with the project. This is not a live finance-system feed.')`,
+    )
+    await pool.query(
+      `INSERT INTO pbmp_sales
+        (product_id, geography, kind, period_start, period_end, currency, revenue, units, gross_margin, customer_count, data_as_of)
+       VALUES
+        ('PBMP-CORE', 'IN', 'actual', '2026-01-01', '2026-03-31', 'INR', 4200000, 180, 1260000, 42, '2026-04-02'),
+        ('PBMP-CORE', 'IN', 'forecast', '2026-04-01', '2026-06-30', 'INR', 4600000, 200, 1400000, 48, '2026-04-02')`,
+    )
+  }
+  await ensureSocietyRecords()
+}
 
+function societyId(value) {
+  return String(value || '').trim().slice(0, 64)
+}
+
+export async function ensureSocietyRecords() {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS pbmp_bye_laws (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      society_id VARCHAR(64) NOT NULL,
+      rule_id VARCHAR(32) NOT NULL,
+      kind VARCHAR(32) NOT NULL,
+      title VARCHAR(180) NOT NULL,
+      body TEXT NOT NULL,
+      data_as_of DATE NULL,
+      UNIQUE KEY uq_pbmp_bye (society_id, rule_id)
+    )
+  `)
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS pbmp_tickets (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      society_id VARCHAR(64) NOT NULL,
+      ticket_id VARCHAR(32) NOT NULL,
+      title VARCHAR(180) NOT NULL,
+      status VARCHAR(32) NOT NULL DEFAULT 'open',
+      location VARCHAR(120) NOT NULL DEFAULT '',
+      opened_by VARCHAR(80) NOT NULL DEFAULT '',
+      UNIQUE KEY uq_pbmp_ticket (society_id, ticket_id)
+    )
+  `)
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS pbmp_dues (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      society_id VARCHAR(64) NOT NULL,
+      unit_id VARCHAR(32) NOT NULL,
+      period VARCHAR(16) NOT NULL,
+      amount DECIMAL(14,2) NOT NULL DEFAULT 0,
+      currency VARCHAR(16) NOT NULL DEFAULT 'INR',
+      status VARCHAR(32) NOT NULL DEFAULT 'open',
+      penalty_rate DECIMAL(8,4) NOT NULL DEFAULT 0,
+      data_as_of DATE NULL,
+      note VARCHAR(240) NOT NULL DEFAULT '',
+      INDEX idx_pbmp_dues_society (society_id)
+    )
+  `)
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS pbmp_payments (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      society_id VARCHAR(64) NOT NULL,
+      unit_id VARCHAR(32) NOT NULL,
+      amount DECIMAL(14,2) NOT NULL DEFAULT 0,
+      currency VARCHAR(16) NOT NULL DEFAULT 'INR',
+      paid_on DATE NULL,
+      note VARCHAR(240) NOT NULL DEFAULT '',
+      INDEX idx_pbmp_payments_society (society_id)
+    )
+  `)
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS pbmp_governance_rules (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      society_id VARCHAR(64) NOT NULL,
+      rule_id VARCHAR(32) NOT NULL,
+      title VARCHAR(180) NOT NULL,
+      body TEXT NOT NULL,
+      data_as_of DATE NULL,
+      UNIQUE KEY uq_pbmp_governance (society_id, rule_id)
+    )
+  `)
+  const [bye] = await pool.query(
+    'SELECT rule_id FROM pbmp_bye_laws WHERE society_id = ? AND rule_id = ? LIMIT 1',
+    ['local', 'BL-1'],
+  )
+  if (bye.length) return
   await pool.query(
-    `INSERT INTO pbmp_projects
-      (slug, name, status, owner, summary, budget_amount, actual_cost, currency, schedule_variance_pct, funding_recommendation, data_as_of)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [
-      'alpha',
-      'Project Alpha',
-      'active',
-      'Steering committee',
-      'Customer portal rebuild. The vendor milestone for the identity service is late.',
-      10000000,
-      7240000,
-      'INR',
-      -18,
-      'Continue, if the vendor-delay risk has an owner and a date.',
-      '2026-10-26',
-    ],
+    `INSERT INTO pbmp_bye_laws (society_id, rule_id, kind, title, body, data_as_of) VALUES
+      ('local', 'BL-1', 'rights', 'Inspect the minute book', 'A member may inspect the stored minute book. This is a stored demo rule, not a filed statute.', '2026-10-26'),
+      ('local', 'BL-2', 'obligations', 'Keep the maintenance account current', 'A member keeps the stored maintenance account current. This is a stored demo rule, not a filed statute.', '2026-10-26')`,
   )
   await pool.query(
-    `INSERT INTO pbmp_risks (project_slug, title, severity, owner, status, note) VALUES
-      ('alpha', 'Vendor delay', 'high', 'Vendor manager', 'open', 'Identity-service milestone is late.'),
-      ('alpha', 'Scope creep', 'medium', 'Product owner', 'open', 'Portal requests are still being added.'),
-      ('alpha', 'Steering pack not approved', 'medium', 'PMO', 'open', 'The latest pack is waiting on the committee.')`,
+    `INSERT INTO pbmp_tickets (society_id, ticket_id, title, status, location, opened_by) VALUES
+      ('local', 'T-1001', 'Lift lobby light', 'open', 'A wing', 'desk')`,
   )
   await pool.query(
-    `INSERT INTO pbmp_benefits (project_slug, title, amount, currency, note) VALUES
-      ('alpha', 'Expected benefit', 18.4, 'INR_CR', 'Benefit case stored with the project. This is not a live finance-system feed.')`,
-  )
-  await pool.query(
-    `INSERT INTO pbmp_sales
-      (product_id, geography, kind, period_start, period_end, currency, revenue, units, gross_margin, customer_count, data_as_of)
+    `INSERT INTO pbmp_dues
+      (society_id, unit_id, period, amount, currency, status, penalty_rate, data_as_of, note)
      VALUES
-      ('PBMP-CORE', 'IN', 'actual', '2026-01-01', '2026-03-31', 'INR', 4200000, 180, 1260000, 42, '2026-04-02'),
-      ('PBMP-CORE', 'IN', 'forecast', '2026-04-01', '2026-06-30', 'INR', 4600000, 200, 1400000, 48, '2026-04-02')`,
+      ('local', 'A-101', '2026-10', 2500, 'INR', 'overdue', 0.0200, '2026-10-26', 'Stored demo dues. This is not a live ledger.')`,
   )
+  await pool.query(
+    `INSERT INTO pbmp_payments (society_id, unit_id, amount, currency, paid_on, note) VALUES
+      ('local', 'A-101', 2500, 'INR', '2026-09-05', 'Stored demo payment. This is not a live ledger.')`,
+  )
+  await pool.query(
+    `INSERT INTO pbmp_governance_rules (society_id, rule_id, title, body, data_as_of) VALUES
+      ('local', 'GR-1', 'Quorum', 'Stored demo rule: the general body quorum written in this row is 11. This is not a live resolution.', '2026-10-26')`,
+  )
+}
+
+export async function listByeLaws(society, kind) {
+  const id = societyId(society)
+  const selected = String(kind || '').trim()
+  const params = [id]
+  let sql = 'SELECT rule_id, kind, title, body, data_as_of FROM pbmp_bye_laws WHERE society_id = ?'
+  if (selected) {
+    sql += ' AND kind = ?'
+    params.push(selected)
+  }
+  sql += ' ORDER BY rule_id'
+  const [rows] = await pool.query(sql, params)
+  return { society_id: id, source: 'stored', rules: rows }
+}
+
+export async function validateStoredRule(society, ruleId) {
+  const id = societyId(society)
+  const rule = String(ruleId || '').trim()
+  const [rows] = await pool.query(
+    'SELECT rule_id, kind, title, body, data_as_of FROM pbmp_bye_laws WHERE society_id = ? AND rule_id = ? LIMIT 1',
+    [id, rule],
+  )
+  if (!rows.length) return { society_id: id, rule_id: rule, found: false, source: 'stored' }
+  return { society_id: id, found: true, source: 'stored', rule: rows[0] }
+}
+
+export async function createTicket(society, title, openedBy) {
+  const id = societyId(society)
+  const text = String(title || '').trim().slice(0, 180)
+  if (!id || !text) return null
+  const [result] = await pool.query(
+    'INSERT INTO pbmp_tickets (society_id, ticket_id, title, status, opened_by) VALUES (?, ?, ?, ?, ?)',
+    [id, `new-${Date.now()}`, text, 'open', String(openedBy || '').slice(0, 80)],
+  )
+  const ticketId = `T-${1000 + Number(result.insertId)}`
+  await pool.query('UPDATE pbmp_tickets SET ticket_id = ? WHERE id = ?', [ticketId, result.insertId])
+  return { society_id: id, ticket_id: ticketId, title: text, status: 'open', source: 'stored' }
+}
+
+export async function listTickets(society, ticketId) {
+  const id = societyId(society)
+  const selected = String(ticketId || '').trim()
+  const params = [id]
+  let sql = 'SELECT ticket_id, title, status, location, opened_by FROM pbmp_tickets WHERE society_id = ?'
+  if (selected) {
+    sql += ' AND ticket_id = ?'
+    params.push(selected)
+  }
+  sql += ' ORDER BY id'
+  const [rows] = await pool.query(sql, params)
+  return { society_id: id, source: 'stored', tickets: rows }
+}
+
+export async function listDues(society, unitId) {
+  const id = societyId(society)
+  const unit = String(unitId || '').trim()
+  const params = [id]
+  let sql = 'SELECT unit_id, period, amount, currency, status, penalty_rate, data_as_of, note FROM pbmp_dues WHERE society_id = ?'
+  if (unit) {
+    sql += ' AND unit_id = ?'
+    params.push(unit)
+  }
+  sql += ' ORDER BY period, unit_id'
+  const [rows] = await pool.query(sql, params)
+  return rows.map((row) => ({ ...row, amount: money(row.amount), penalty_rate: money(row.penalty_rate) }))
+}
+
+export async function listPayments(society, unitId) {
+  const id = societyId(society)
+  const unit = String(unitId || '').trim()
+  const params = [id]
+  let sql = 'SELECT unit_id, amount, currency, paid_on, note FROM pbmp_payments WHERE society_id = ?'
+  if (unit) {
+    sql += ' AND unit_id = ?'
+    params.push(unit)
+  }
+  sql += ' ORDER BY paid_on, id'
+  const [rows] = await pool.query(sql, params)
+  return {
+    society_id: id,
+    source: 'stored',
+    payments: rows.map((row) => ({ ...row, amount: money(row.amount), paid_on: dateText(row.paid_on) })),
+  }
+}
+
+export async function calculateStoredPenalty(society, unitId) {
+  const rows = await listDues(society, unitId)
+  return {
+    society_id: societyId(society),
+    source: 'stored',
+    note: 'Penalty is the stored amount times the stored penalty_rate on overdue rows. This is not a live ledger.',
+    rows: rows.map((row) => ({
+      ...row,
+      penalty: row.status === 'overdue' ? Math.round(row.amount * row.penalty_rate * 100) / 100 : 0,
+    })),
+  }
+}
+
+export async function listGovernanceRules(society, topic) {
+  const id = societyId(society)
+  const selected = String(topic || '').trim()
+  const params = [id]
+  let sql = 'SELECT rule_id, title, body, data_as_of FROM pbmp_governance_rules WHERE society_id = ?'
+  if (selected) {
+    sql += ' AND (rule_id = ? OR title LIKE ?)'
+    params.push(selected, `%${selected}%`)
+  }
+  sql += ' ORDER BY rule_id'
+  const [rows] = await pool.query(sql, params)
+  return { society_id: id, source: 'stored', rules: rows }
 }
 
 export async function listProjects(limit, offset) {

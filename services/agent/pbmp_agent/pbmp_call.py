@@ -13,6 +13,14 @@ ALLOWED_ARGUMENTS = {
     "get_project_actuals": {"project_id"},
     "get_project_risks": {"project_id", "limit"},
     "get_project_benefits": {"project_id"},
+    "get_bye_law": {"society_id", "kind"},
+    "validate_rule": {"society_id", "rule_id"},
+    "create_ticket": {"society_id", "title", "opened_by"},
+    "get_ticket_status": {"society_id", "ticket_id"},
+    "calculate_dues": {"society_id", "unit_id"},
+    "get_payments": {"society_id", "unit_id"},
+    "calculate_penalty": {"society_id", "unit_id"},
+    "get_governance_rule": {"society_id", "topic"},
 }
 
 

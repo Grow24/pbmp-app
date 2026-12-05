@@ -5,9 +5,16 @@ import { pool } from './db.js'
 import {
   STATIC_RESOURCES,
   charterText,
+  calculateStoredPenalty,
+  createTicket,
   ensureBusinessRecords,
   getProject,
   insertRequirement,
+  listByeLaws,
+  listDues,
+  listGovernanceRules,
+  listPayments,
+  listTickets,
   insertRisk,
   listBenefits,
   listProjects,
@@ -18,6 +25,7 @@ import {
   projectJson,
   updateProjectStatus,
   updateRisk,
+  validateStoredRule,
 } from './mcp-records.js'
 
 const server = new McpServer({ name: 'pbmp-canvas', version: '0.2.0' })
@@ -247,6 +255,128 @@ server.registerTool(
     if (!project) return missingProject(project_id)
     return jsonText({ project_id: project.slug, benefits: await listBenefits(project.slug) })
   }),
+)
+
+server.registerTool(
+  'get_bye_law',
+  {
+    title: 'Get bye-law',
+    description: 'Read stored bye-law rows for the society id supplied by PBMP. These rows are a stored demo, not a filed statute. Do not invent a rule.',
+    inputSchema: {
+      society_id: z.string().describe('Society id from the authenticated channel'),
+      kind: z.string().optional().describe('rights, obligations, or empty for every stored rule'),
+    },
+    annotations: READ,
+  },
+  async ({ society_id, kind }) => run('get_bye_law', { society_id, kind }, async () => jsonText(await listByeLaws(society_id, kind))),
+)
+
+server.registerTool(
+  'validate_rule',
+  {
+    title: 'Validate stored rule',
+    description: 'Look up one stored bye-law by rule id. found is true only when that row exists. This does not decide a legal dispute.',
+    inputSchema: {
+      society_id: z.string(),
+      rule_id: z.string().describe('Stored rule id, such as BL-1'),
+    },
+    annotations: READ,
+  },
+  async ({ society_id, rule_id }) => run('validate_rule', { society_id, rule_id }, async () => jsonText(await validateStoredRule(society_id, rule_id))),
+)
+
+server.registerTool(
+  'create_ticket',
+  {
+    title: 'Create ticket',
+    description: 'Store one facility ticket using the title the user gave. Society id comes from the channel, not from the model.',
+    inputSchema: {
+      society_id: z.string(),
+      title: z.string().describe('The problem the user stated'),
+      opened_by: z.string().optional(),
+    },
+    annotations: WRITE,
+  },
+  async ({ society_id, title, opened_by }) => run('create_ticket', { society_id, title }, async () => {
+    const created = await createTicket(society_id, title, opened_by)
+    if (!created) return { isError: true, content: [{ type: 'text', text: 'A ticket title is required.' }] }
+    return jsonText(created)
+  }),
+)
+
+server.registerTool(
+  'get_ticket_status',
+  {
+    title: 'Get ticket status',
+    description: 'Read stored tickets for this society. Pass ticket_id to read one. Do not invent a ticket.',
+    inputSchema: {
+      society_id: z.string(),
+      ticket_id: z.string().optional(),
+    },
+    annotations: READ,
+  },
+  async ({ society_id, ticket_id }) => run('get_ticket_status', { society_id, ticket_id }, async () => jsonText(await listTickets(society_id, ticket_id))),
+)
+
+server.registerTool(
+  'calculate_dues',
+  {
+    title: 'Read stored dues',
+    description: 'Return stored dues for this society. Amounts are the stored demo, not a live ledger.',
+    inputSchema: {
+      society_id: z.string(),
+      unit_id: z.string().optional(),
+    },
+    annotations: READ,
+  },
+  async ({ society_id, unit_id }) => run('calculate_dues', { society_id, unit_id }, async () => jsonText({
+    society_id,
+    source: 'stored',
+    note: 'Stored demo dues. This is not a live ledger.',
+    dues: await listDues(society_id, unit_id),
+  })),
+)
+
+server.registerTool(
+  'get_payments',
+  {
+    title: 'Get payments',
+    description: 'Return stored payments for this society. These rows are not a live ledger.',
+    inputSchema: {
+      society_id: z.string(),
+      unit_id: z.string().optional(),
+    },
+    annotations: READ,
+  },
+  async ({ society_id, unit_id }) => run('get_payments', { society_id, unit_id }, async () => jsonText(await listPayments(society_id, unit_id))),
+)
+
+server.registerTool(
+  'calculate_penalty',
+  {
+    title: 'Calculate stored penalty',
+    description: 'Apply the stored penalty rate to stored overdue dues. Do not accept an amount from the model.',
+    inputSchema: {
+      society_id: z.string(),
+      unit_id: z.string().optional(),
+    },
+    annotations: READ,
+  },
+  async ({ society_id, unit_id }) => run('calculate_penalty', { society_id, unit_id }, async () => jsonText(await calculateStoredPenalty(society_id, unit_id))),
+)
+
+server.registerTool(
+  'get_governance_rule',
+  {
+    title: 'Get governance rule',
+    description: 'Read stored governance rules for this society. These rows are a stored demo, not a live resolution.',
+    inputSchema: {
+      society_id: z.string(),
+      topic: z.string().optional(),
+    },
+    annotations: READ,
+  },
+  async ({ society_id, topic }) => run('get_governance_rule', { society_id, topic }, async () => jsonText(await listGovernanceRules(society_id, topic))),
 )
 
 const salesInput = {

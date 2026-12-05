@@ -1717,10 +1717,11 @@ export function registerAiRoutes(app) {
     res.json(rows.map(mapConversation))
   })
 
-  async function askAgent(message, threadId) {
+  async function askAgent(message, threadId, userId) {
     const token = String(process.env.PBMP_AGENT_TOKEN || '').trim()
     const base = String(process.env.PBMP_AGENT_URL || 'http://127.0.0.1:8091').replace(/\/$/, '')
     if (!token) return { status: 503, body: { handled: false, error: 'PBMP_AGENT_TOKEN is not set' } }
+    const channelUser = String(userId || process.env.PBMP_CHANNEL_USER_ID || 'desktop').trim()
     try {
       const upstream = await fetch(`${base}/intentions`, {
         method: 'POST',
@@ -1730,9 +1731,9 @@ export function registerAiRoutes(app) {
         },
         body: JSON.stringify({
           message,
-          user_id: String(process.env.PBMP_CHANNEL_USER_ID || 'desktop').trim(),
+          user_id: channelUser,
           society_id: String(process.env.PBMP_CHANNEL_SOCIETY_ID || 'local').trim(),
-          thread_id: threadId || String(process.env.PBMP_CHANNEL_USER_ID || 'desktop').trim(),
+          thread_id: threadId || channelUser,
         }),
       })
       const body = await upstream.json().catch(() => ({}))
@@ -1790,23 +1791,75 @@ export function registerAiRoutes(app) {
     })
   })
 
-  app.post('/api/channels/whatsapp', async (req, res) => {
-    const message = String(req.body?.message || req.body?.text || '').trim()
-    if (!message) return res.status(400).json({ error: 'Message is required' })
-    const sender = String(req.body?.from || req.body?.user_id || 'whatsapp').replace(/[^\w.+-]/g, '').slice(0, 80)
-    const asked = await askAgent(message, `whatsapp:${sender || 'unknown'}`)
-    if (asked.status !== 200) return res.status(asked.status).json(asked.body)
-    const body = asked.body
-    const handled = body.intention === 'list_projects' || body.intention === 'get_project' || Boolean(body.tool)
-    if (!handled) return res.json({ handled: false })
-    res.json({
-      handled: true,
-      agentId: body.agent_id || null,
-      intention: body.intention || null,
-      authorized: Boolean(body.authorized),
-      tool: body.tool || null,
-      response: body.response || '',
+  function readWhatsAppTexts(body) {
+    const direct = String(body?.message || body?.text || '').trim()
+    if (direct) return [{ from: String(body?.from || body?.user_id || 'whatsapp'), text: direct }]
+    const found = []
+    for (const entry of body?.entry || []) {
+      for (const change of entry?.changes || []) {
+        for (const msg of change?.value?.messages || []) {
+          const text = String(msg?.text?.body || '').trim()
+          if (text) found.push({ from: String(msg.from || 'whatsapp'), text })
+        }
+      }
+    }
+    return found
+  }
+
+  app.get('/api/channels/whatsapp', (req, res) => {
+    const expected = String(process.env.WHATSAPP_VERIFY_TOKEN || '')
+    const mode = String(req.query['hub.mode'] || '')
+    const token = String(req.query['hub.verify_token'] || '')
+    if (mode === 'subscribe' && expected && token === expected) {
+      return res.status(200).send(String(req.query['hub.challenge'] ?? ''))
+    }
+    return res.status(403).json({ error: 'WhatsApp verify token did not match' })
+  })
+
+  async function sendWhatsAppText(to, text) {
+    const token = String(process.env.WHATSAPP_TOKEN || '').trim()
+    const phoneId = String(process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim()
+    const toDigits = String(to || '').replace(/[^\d]/g, '')
+    if (!token || !phoneId || !toDigits) return false
+    const upstream = await fetch(`https://graph.facebook.com/v21.0/${phoneId}/messages`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        messaging_product: 'whatsapp',
+        to: toDigits,
+        type: 'text',
+        text: { body: String(text || '').slice(0, 4000) },
+      }),
     })
+    return upstream.ok
+  }
+
+  app.post('/api/channels/whatsapp', async (req, res) => {
+    const items = readWhatsAppTexts(req.body).slice(0, 5)
+    if (!items.length) return res.status(400).json({ error: 'Message is required' })
+    let last = { handled: false }
+    for (const item of items) {
+      const sender = item.from.replace(/[^\w.+-]/g, '').slice(0, 80) || 'whatsapp'
+      const asked = await askAgent(item.text, `whatsapp:${sender}`, sender)
+      if (asked.status !== 200) return res.status(asked.status).json(asked.body)
+      const body = asked.body
+      const handled = Boolean(body.tool)
+      const response = handled ? String(body.response || '') : ''
+      const sent = handled ? await sendWhatsAppText(item.from, response) : false
+      last = {
+        handled,
+        sent,
+        agentId: body.agent_id || null,
+        intention: body.intention || null,
+        authorized: Boolean(body.authorized),
+        tool: body.tool || null,
+        response,
+      }
+    }
+    res.json(last)
   })
 
   app.post('/api/ai/chat', async (req, res) => {

@@ -32,4 +32,8 @@ def authorize(user: UserContext, intention: StructuredIntention) -> AgentDefinit
         raise AuthorizationError(f"{agent.agent_id} is not allowed to run {intention.intention}.")
     if intention.intention in PROJECT_RECORD_INTENTIONS and not (intention.project_id or "").strip():
         raise AuthorizationError("A project id is required. Call list_projects and use an id from that list.")
+    if intention.intention == "raise_ticket" and not (intention.title or "").strip():
+        raise AuthorizationError("Say what the ticket is for.")
+    if intention.intention == "validate_rule" and not (intention.rule_id or "").strip():
+        raise AuthorizationError("A stored rule id is required, such as BL-1.")
     return agent

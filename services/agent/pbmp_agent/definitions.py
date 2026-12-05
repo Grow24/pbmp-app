@@ -17,9 +17,8 @@ class AgentDefinition(BaseModel):
     tools_bound: bool = False
 
 
-# Society, facility, finance and governance tools are named here so the
-# catalogue is complete. They stay unbound until a real PBMP function exists
-# to wrap. Project tools are bound because pbmp-canvas already runs them.
+# Society tools call stored PBMP functions. The model does not write SQL.
+# Amounts and rule text are the stored rows, not a live ledger or a filed statute.
 AGENTS: tuple[AgentDefinition, ...] = (
     AgentDefinition(
         agent_id="AGT.000",
@@ -31,6 +30,16 @@ AGENTS: tuple[AgentDefinition, ...] = (
             "get_project_actuals",
             "get_project_risks",
             "get_project_benefits",
+            "retrieve_rights",
+            "retrieve_obligations",
+            "retrieve_bye_law",
+            "validate_rule",
+            "raise_ticket",
+            "retrieve_ticket_status",
+            "retrieve_dues",
+            "calculate_penalty",
+            "retrieve_payments",
+            "retrieve_governance_rule",
         ],
         knowledge=[],
         tools=[],
@@ -43,45 +52,45 @@ AGENTS: tuple[AgentDefinition, ...] = (
         agent_id="AGT.001",
         name="Legal Agent",
         competency="Society Laws",
-        intentions=["retrieve_rights", "retrieve_obligations"],
-        knowledge=["Legal Knowledge Base"],
+        intentions=["retrieve_rights", "retrieve_obligations", "retrieve_bye_law", "validate_rule"],
+        knowledge=["Stored bye-law rows"],
         tools=["get_bye_law", "validate_rule"],
-        authority="Legal information",
+        authority="Read stored bye-law rows for the authenticated society. These are not a filed statute.",
         llm_alias="pbmp-communication",
-        tools_bound=False,
+        tools_bound=True,
     ),
     AgentDefinition(
         agent_id="AGT.002",
         name="Facility Agent",
         competency="Facility Mgmt",
         intentions=["raise_ticket", "retrieve_ticket_status"],
-        knowledge=["Assets", "Facilities"],
+        knowledge=["Stored facility tickets"],
         tools=["create_ticket", "get_ticket_status"],
-        authority="Authorized tickets",
+        authority="Read and store tickets for the authenticated society.",
         llm_alias="pbmp-communication",
-        tools_bound=False,
+        tools_bound=True,
     ),
     AgentDefinition(
         agent_id="AGT.003",
         name="Finance Agent",
         competency="Financial Mgmt",
-        intentions=["retrieve_dues", "calculate_penalty"],
-        knowledge=["Financial Rules"],
-        tools=["calculate_dues", "get_payments"],
-        authority="Authorized financial records",
+        intentions=["retrieve_dues", "calculate_penalty", "retrieve_payments"],
+        knowledge=["Stored dues and payments"],
+        tools=["calculate_dues", "calculate_penalty", "get_payments"],
+        authority="Read stored dues and payments. Penalty uses the stored rate. This is not a live ledger.",
         llm_alias="pbmp-reasoning",
-        tools_bound=False,
+        tools_bound=True,
     ),
     AgentDefinition(
         agent_id="AGT.004",
         name="Governance Agent",
         competency="Governance",
         intentions=["retrieve_governance_rule"],
-        knowledge=["Governance rules"],
+        knowledge=["Stored governance rules"],
         tools=["get_governance_rule"],
-        authority="Authorized governance records",
+        authority="Read stored governance rows for the authenticated society.",
         llm_alias="pbmp-reasoning",
-        tools_bound=False,
+        tools_bound=True,
     ),
     AgentDefinition(
         agent_id="AGT.005",
@@ -115,6 +124,16 @@ BOUND_INTENTION_TOOLS: dict[str, str] = {
     "get_project_actuals": "get_project_actuals",
     "get_project_risks": "get_project_risks",
     "get_project_benefits": "get_project_benefits",
+    "retrieve_rights": "get_bye_law",
+    "retrieve_obligations": "get_bye_law",
+    "retrieve_bye_law": "get_bye_law",
+    "validate_rule": "validate_rule",
+    "raise_ticket": "create_ticket",
+    "retrieve_ticket_status": "get_ticket_status",
+    "retrieve_dues": "calculate_dues",
+    "calculate_penalty": "calculate_penalty",
+    "retrieve_payments": "get_payments",
+    "retrieve_governance_rule": "get_governance_rule",
 }
 
 PROJECT_RECORD_INTENTIONS = {

@@ -7,16 +7,19 @@ import re
 from pbmp_agent.intention import IntentionProposal
 
 INTERPRET_INSTRUCTIONS = """Convert the user message into one JSON object for PBMP.
-Allowed intention values are only "list_projects", "get_project", "get_project_actuals", "get_project_risks", and "get_project_benefits".
-Use get_project_actuals for stored budget or spend. Use get_project_risks for risks. Use get_project_benefits for benefits.
-Fields: intention (string), project_id (string or null), limit (integer or null), offset (integer or null).
-If the user did not give a project id, project_id must be null. Do not invent one.
-If the message is not one of those project reads, set intention to "unsupported".
+Allowed intention values are only "list_projects", "get_project", "get_project_actuals", "get_project_risks", "get_project_benefits", "retrieve_rights", "retrieve_obligations", "retrieve_bye_law", "validate_rule", "raise_ticket", "retrieve_ticket_status", "retrieve_dues", "calculate_penalty", "retrieve_payments", and "retrieve_governance_rule".
+Use retrieve_bye_law for bye-laws, retrieve_rights for member rights, retrieve_obligations for member obligations, and validate_rule only when the user names a rule id.
+Use raise_ticket when the user asks to open a ticket, and put their words in title. Use retrieve_ticket_status for an existing ticket.
+Use retrieve_dues, calculate_penalty, and retrieve_payments for stored society money questions. Use retrieve_governance_rule for quorum or governance.
+Fields: intention, project_id, title, ticket_id, unit_id, rule_id, topic, limit, offset.
+Do not invent a project id, ticket id, unit id, rule id, or amount. Leave a field null when the user did not say it.
+Do not return a society id. If the message is none of these, set intention to "unsupported".
 Return JSON only."""
 
 FORMULATE_INSTRUCTIONS = """Write a short answer using only the PBMP tool result in the user message.
 Do not add amounts, dates, project ids, or statuses that are not in that result.
-If the result says the project was not found, say that. Do not guess another project."""
+If the result says the record was not found, say that.
+If the result says it is stored, say that. Do not call it a live ledger, a filed statute, or a live resolution."""
 
 
 def llm_mode() -> str:
@@ -81,4 +84,39 @@ def _interpret_for_tests(message: str) -> IntentionProposal:
         return IntentionProposal(intention="get_project_benefits", project_id=project_id)
     if project_id and any(word in text for word in ("get", "show", "read", "open", "status")):
         return IntentionProposal(intention="get_project", project_id=project_id)
+    if "bye" in text:
+        if "obligation" in text:
+            return IntentionProposal(intention="retrieve_obligations")
+        if "right" in text:
+            return IntentionProposal(intention="retrieve_rights")
+        return IntentionProposal(intention="retrieve_bye_law")
+    if "obligation" in text:
+        return IntentionProposal(intention="retrieve_obligations")
+    if "right" in text:
+        return IntentionProposal(intention="retrieve_rights")
+    rule = re.search(r"\b([a-z]{1,4}-\d+)\b", text)
+    if "validate" in text:
+        return IntentionProposal(intention="validate_rule", rule_id=rule.group(1).upper() if rule else None)
+    if "penalty" in text:
+        return IntentionProposal(intention="calculate_penalty", unit_id=_unit_id(text))
+    if "payment" in text:
+        return IntentionProposal(intention="retrieve_payments", unit_id=_unit_id(text))
+    if "due" in text:
+        return IntentionProposal(intention="retrieve_dues", unit_id=_unit_id(text))
+    if "governance" in text or "quorum" in text:
+        return IntentionProposal(intention="retrieve_governance_rule", topic="quorum" if "quorum" in text else None)
+    if "ticket" in text:
+        if any(word in text for word in ("raise", "open", "create", "new")):
+            title = re.search(r"\bfor\s+(.+)$", message.strip(), re.IGNORECASE)
+            return IntentionProposal(intention="raise_ticket", title=title.group(1).strip()[:180] if title else None)
+        ticket = re.search(r"\b(t-\d+)\b", text)
+        return IntentionProposal(
+            intention="retrieve_ticket_status",
+            ticket_id=ticket.group(1).upper() if ticket else None,
+        )
     return IntentionProposal(intention="unsupported")
+
+
+def _unit_id(text: str) -> str | None:
+    match = re.search(r"\b([a-z]-\d+)\b", text)
+    return match.group(1).upper() if match else None

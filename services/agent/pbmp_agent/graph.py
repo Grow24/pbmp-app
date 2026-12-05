@@ -5,6 +5,7 @@ from typing import Any, TypedDict
 from langgraph.graph import END, StateGraph
 
 from pbmp_agent.auth import AuthorizationError, authorize
+from pbmp_agent.definitions import BOUND_INTENTION_TOOLS
 from pbmp_agent.intention import IntentionProposal, StructuredIntention, UserContext
 from pbmp_agent.llm import formulate, interpret
 
@@ -17,6 +18,11 @@ class AgentState(TypedDict, total=False):
     agent_id: str
     intention: str
     project_id: str | None
+    title: str | None
+    ticket_id: str | None
+    unit_id: str | None
+    rule_id: str | None
+    topic: str | None
     limit: int
     offset: int
     tool: str
@@ -35,6 +41,11 @@ def build_graph(call_tool, checkpointer=None):
         return {
             "intention": proposal.intention,
             "project_id": proposal.project_id,
+            "title": proposal.title,
+            "ticket_id": proposal.ticket_id,
+            "unit_id": proposal.unit_id,
+            "rule_id": proposal.rule_id,
+            "topic": proposal.topic,
             "limit": proposal.limit or 5,
             "offset": proposal.offset or 0,
         }
@@ -44,6 +55,11 @@ def build_graph(call_tool, checkpointer=None):
             parsed = StructuredIntention.model_validate({
                 "intention": state.get("intention"),
                 "project_id": state.get("project_id"),
+                "title": state.get("title"),
+                "ticket_id": state.get("ticket_id"),
+                "unit_id": state.get("unit_id"),
+                "rule_id": state.get("rule_id"),
+                "topic": state.get("topic"),
                 "limit": state.get("limit") or 5,
                 "offset": state.get("offset") or 0,
             })
@@ -52,6 +68,11 @@ def build_graph(call_tool, checkpointer=None):
         return {
             "intention": parsed.intention,
             "project_id": parsed.project_id,
+            "title": parsed.title,
+            "ticket_id": parsed.ticket_id,
+            "unit_id": parsed.unit_id,
+            "rule_id": parsed.rule_id,
+            "topic": parsed.topic,
             "limit": parsed.limit,
             "offset": parsed.offset,
         }
@@ -65,6 +86,11 @@ def build_graph(call_tool, checkpointer=None):
                 StructuredIntention(
                     intention=state["intention"],
                     project_id=state.get("project_id"),
+                    title=state.get("title"),
+                    ticket_id=state.get("ticket_id"),
+                    unit_id=state.get("unit_id"),
+                    rule_id=state.get("rule_id"),
+                    topic=state.get("topic"),
                     limit=state.get("limit") or 5,
                     offset=state.get("offset") or 0,
                 ),
@@ -77,6 +103,8 @@ def build_graph(call_tool, checkpointer=None):
         if not state.get("authorized"):
             return {}
         intention = state["intention"]
+        tool = BOUND_INTENTION_TOOLS.get(intention, intention)
+        society_id = state.get("society_id", "")
         arguments: dict[str, Any] = {}
         if intention == "list_projects":
             arguments = {"limit": state.get("limit") or 5, "offset": state.get("offset") or 0}
@@ -84,11 +112,28 @@ def build_graph(call_tool, checkpointer=None):
             arguments = {"project_id": state.get("project_id")}
         elif intention == "get_project_risks":
             arguments = {"project_id": state.get("project_id"), "limit": state.get("limit") or 5}
+        elif intention == "retrieve_rights":
+            arguments = {"society_id": society_id, "kind": "rights"}
+        elif intention == "retrieve_obligations":
+            arguments = {"society_id": society_id, "kind": "obligations"}
+        elif intention == "retrieve_bye_law":
+            arguments = {"society_id": society_id}
+        elif intention == "validate_rule":
+            arguments = {"society_id": society_id, "rule_id": state.get("rule_id")}
+        elif intention == "raise_ticket":
+            arguments = {"society_id": society_id, "title": state.get("title"), "opened_by": state.get("user_id")}
+        elif intention == "retrieve_ticket_status":
+            arguments = {"society_id": society_id, "ticket_id": state.get("ticket_id")}
+        elif intention in {"retrieve_dues", "calculate_penalty", "retrieve_payments"}:
+            arguments = {"society_id": society_id, "unit_id": state.get("unit_id")}
+        elif intention == "retrieve_governance_rule":
+            arguments = {"society_id": society_id, "topic": state.get("topic")}
+        arguments = {key: value for key, value in arguments.items() if value is not None}
         try:
-            body = await call_tool(intention, arguments, state.get("user_id", ""), state.get("society_id", ""))
+            body = await call_tool(tool, arguments, state.get("user_id", ""), society_id)
         except Exception as error:
-            return {"tool": intention, "error": str(error)}
-        return {"tool": intention, "tool_result": body}
+            return {"tool": tool, "error": str(error)}
+        return {"tool": tool, "tool_result": body}
 
     async def phrase(state: AgentState) -> AgentState:
         if state.get("error"):

@@ -69,6 +69,99 @@ if "get_project_benefits" in bound_tool_names():
         return await call_pbmp_tool("get_project_benefits", {"project_id": project_id.strip()})
 
 
+if "get_bye_law" in bound_tool_names():
+
+    @mcp.tool
+    async def get_bye_law(user_id: str, society_id: str, kind: str = "") -> str:
+        """Read stored bye-law rows for this society. This is not a filed statute."""
+        _guard(user_id, society_id)
+        arguments = {"society_id": society_id.strip()}
+        if kind.strip():
+            arguments["kind"] = kind.strip()
+        return await call_pbmp_tool("get_bye_law", arguments)
+
+
+if "validate_rule" in bound_tool_names():
+
+    @mcp.tool
+    async def validate_rule(user_id: str, society_id: str, rule_id: str) -> str:
+        """Look up one stored bye-law by rule id. This does not decide a legal dispute."""
+        _guard(user_id, society_id)
+        return await call_pbmp_tool("validate_rule", {"society_id": society_id.strip(), "rule_id": rule_id.strip()})
+
+
+if "create_ticket" in bound_tool_names():
+
+    @mcp.tool
+    async def create_ticket(user_id: str, society_id: str, title: str, opened_by: str = "") -> str:
+        """Store one facility ticket. The title is the user's words."""
+        _guard(user_id, society_id)
+        return await call_pbmp_tool(
+            "create_ticket",
+            {"society_id": society_id.strip(), "title": title.strip(), "opened_by": (opened_by or user_id).strip()},
+        )
+
+
+if "get_ticket_status" in bound_tool_names():
+
+    @mcp.tool
+    async def get_ticket_status(user_id: str, society_id: str, ticket_id: str = "") -> str:
+        """Read stored tickets for this society. Do not invent a ticket."""
+        _guard(user_id, society_id)
+        arguments = {"society_id": society_id.strip()}
+        if ticket_id.strip():
+            arguments["ticket_id"] = ticket_id.strip()
+        return await call_pbmp_tool("get_ticket_status", arguments)
+
+
+if "calculate_dues" in bound_tool_names():
+
+    @mcp.tool
+    async def calculate_dues(user_id: str, society_id: str, unit_id: str = "") -> str:
+        """Read stored dues. This is not a live ledger."""
+        _guard(user_id, society_id)
+        arguments = {"society_id": society_id.strip()}
+        if unit_id.strip():
+            arguments["unit_id"] = unit_id.strip()
+        return await call_pbmp_tool("calculate_dues", arguments)
+
+
+if "calculate_penalty" in bound_tool_names():
+
+    @mcp.tool
+    async def calculate_penalty(user_id: str, society_id: str, unit_id: str = "") -> str:
+        """Apply the stored penalty rate to stored overdue dues. Do not pass an amount."""
+        _guard(user_id, society_id)
+        arguments = {"society_id": society_id.strip()}
+        if unit_id.strip():
+            arguments["unit_id"] = unit_id.strip()
+        return await call_pbmp_tool("calculate_penalty", arguments)
+
+
+if "get_payments" in bound_tool_names():
+
+    @mcp.tool
+    async def get_payments(user_id: str, society_id: str, unit_id: str = "") -> str:
+        """Read stored payments. This is not a live ledger."""
+        _guard(user_id, society_id)
+        arguments = {"society_id": society_id.strip()}
+        if unit_id.strip():
+            arguments["unit_id"] = unit_id.strip()
+        return await call_pbmp_tool("get_payments", arguments)
+
+
+if "get_governance_rule" in bound_tool_names():
+
+    @mcp.tool
+    async def get_governance_rule(user_id: str, society_id: str, topic: str = "") -> str:
+        """Read stored governance rules. This is not a live resolution."""
+        _guard(user_id, society_id)
+        arguments = {"society_id": society_id.strip()}
+        if topic.strip():
+            arguments["topic"] = topic.strip()
+        return await call_pbmp_tool("get_governance_rule", arguments)
+
+
 def main() -> None:
     host = os.environ.get("PBMP_MCP_HOST", "0.0.0.0")
     port = int(os.environ.get("PBMP_MCP_PORT", "8080"))

@@ -12,18 +12,26 @@ from pbmp_agent.intention import StructuredIntention, UserContext
 
 def test_only_existing_project_tools_are_bound():
     assert bound_tool_names() == [
+        "calculate_dues",
+        "calculate_penalty",
+        "create_ticket",
+        "get_bye_law",
+        "get_governance_rule",
+        "get_payments",
         "get_project",
         "get_project_actuals",
         "get_project_benefits",
         "get_project_risks",
+        "get_ticket_status",
         "list_projects",
+        "validate_rule",
     ]
     legal = specialist_for("retrieve_rights")
     assert legal is not None
     assert legal.agent_id == "AGT.001"
-    assert legal.tools_bound is False
-    assert specialist_for("retrieve_ticket_status").tools_bound is False
-    assert specialist_for("retrieve_dues").tools_bound is False
+    assert legal.tools_bound is True
+    assert specialist_for("retrieve_ticket_status").agent_id == "AGT.002"
+    assert specialist_for("retrieve_dues").agent_id == "AGT.003"
     assert specialist_for("retrieve_governance_rule").agent_id == "AGT.004"
 
 
@@ -69,7 +77,7 @@ def test_unknown_request_does_not_call_a_tool():
         return "{}"
 
     result = asyncio.run(run_agent(
-        "What are the society bye-laws?",
+        "What is the weather today?",
         "user-1",
         "soc-1",
         mode="deterministic",
@@ -78,6 +86,69 @@ def test_unknown_request_does_not_call_a_tool():
     assert calls == []
     assert result["authorized"] is False
     assert "not one PBMP can run" in result["response"]
+
+
+def test_society_reads_use_the_stored_tool_and_the_channel_society():
+    calls = []
+
+    async def fake_tool(name, arguments, user_id, society_id):
+        calls.append((name, arguments, society_id))
+        return '{"source":"stored"}'
+
+    result = asyncio.run(run_agent(
+        "What are the society bye-laws?",
+        "user-1",
+        "local",
+        mode="deterministic",
+        call_tool=fake_tool,
+    ))
+    assert calls == [("get_bye_law", {"society_id": "local"}, "local")]
+    assert result["agent_id"] == "AGT.001"
+    assert result["authorized"] is True
+
+    calls.clear()
+    result = asyncio.run(run_agent(
+        "raise a ticket for the lift lobby light",
+        "user-1",
+        "local",
+        mode="deterministic",
+        call_tool=fake_tool,
+    ))
+    assert calls[0][0] == "create_ticket"
+    assert calls[0][1]["title"] == "the lift lobby light"
+    assert calls[0][1]["society_id"] == "local"
+    assert result["agent_id"] == "AGT.002"
+
+    calls.clear()
+    result = asyncio.run(run_agent(
+        "what is the penalty for unit a-101",
+        "user-1",
+        "local",
+        mode="deterministic",
+        call_tool=fake_tool,
+    ))
+    assert calls[0][0] == "calculate_penalty"
+    assert calls[0][1]["unit_id"] == "A-101"
+    assert "amount" not in calls[0][1]
+    assert result["agent_id"] == "AGT.003"
+
+
+def test_a_ticket_without_a_subject_does_not_call_a_tool():
+    calls = []
+
+    async def fake_tool(name, arguments, user_id, society_id):
+        calls.append(name)
+        return "{}"
+
+    result = asyncio.run(run_agent(
+        "raise a ticket",
+        "user-1",
+        "local",
+        mode="deterministic",
+        call_tool=fake_tool,
+    ))
+    assert calls == []
+    assert result["authorized"] is False
 
 
 def test_project_record_reads_use_the_stored_tool():
