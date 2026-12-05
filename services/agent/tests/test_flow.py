@@ -92,6 +92,24 @@ def test_get_project_without_an_id_does_not_call_a_tool():
     assert result["authorized"] is False
 
 
+def test_checkpointer_runs_without_a_request_thread_id():
+    from langgraph.checkpoint.memory import MemorySaver
+
+    async def fake_tool(name, arguments, user_id, society_id):
+        return '{"projects":[{"project_id":"alpha"}],"total":1}'
+
+    result = asyncio.run(run_agent(
+        "Please list projects",
+        "user-1",
+        "soc-1",
+        mode="deterministic",
+        call_tool=fake_tool,
+        checkpointer=MemorySaver(),
+    ))
+    assert result["authorized"] is True
+    assert "alpha" in result["response"]
+
+
 def test_channel_token_is_required(monkeypatch):
     monkeypatch.setenv("PBMP_AGENT_TOKEN", "test-channel-token")
     monkeypatch.setenv("PBMP_LLM_MODE", "deterministic")

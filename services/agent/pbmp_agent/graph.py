@@ -129,6 +129,8 @@ async def run_agent(
         "mode": mode,
         "authorized": False,
     }
-    if thread_id and checkpointer is not None:
-        return await graph.ainvoke(payload, {"configurable": {"thread_id": thread_id}})
-    return await graph.ainvoke(payload)
+    if checkpointer is None:
+        return await graph.ainvoke(payload)
+    # A saved checkpoint store rejects a call that has no thread id.
+    thread = (thread_id or "").strip() or f"{user_id}:{society_id}"
+    return await graph.ainvoke(payload, {"configurable": {"thread_id": thread}})
