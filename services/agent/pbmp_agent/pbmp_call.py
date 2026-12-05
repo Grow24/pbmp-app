@@ -13,6 +13,8 @@ ALLOWED_ARGUMENTS = {
     "get_project_actuals": {"project_id"},
     "get_project_risks": {"project_id", "limit"},
     "get_project_benefits": {"project_id"},
+    "get_sales": {"product_id", "geography", "start_date", "end_date"},
+    "get_sales_forecast": {"product_id", "geography", "start_date", "end_date"},
     "get_bye_law": {"society_id", "kind"},
     "validate_rule": {"society_id", "rule_id"},
     "create_ticket": {"society_id", "title", "opened_by"},

@@ -22,6 +22,8 @@ def test_only_existing_project_tools_are_bound():
         "get_project_actuals",
         "get_project_benefits",
         "get_project_risks",
+        "get_sales",
+        "get_sales_forecast",
         "get_ticket_status",
         "list_projects",
         "validate_rule",
@@ -149,6 +151,78 @@ def test_a_ticket_without_a_subject_does_not_call_a_tool():
     ))
     assert calls == []
     assert result["authorized"] is False
+
+
+def test_sales_need_the_product_geography_and_dates_from_the_question():
+    calls = []
+
+    async def fake_tool(name, arguments, user_id, society_id):
+        calls.append((name, arguments))
+        return '{"kind":"actual","rows":[]}'
+
+    result = asyncio.run(run_agent(
+        "show the sales",
+        "user-1",
+        "local",
+        mode="deterministic",
+        call_tool=fake_tool,
+    ))
+    assert calls == []
+    assert result["authorized"] is False
+
+    result = asyncio.run(run_agent(
+        "show sales for product PBMP-CORE geography IN from 2026-01-01 to 2026-03-31",
+        "user-1",
+        "local",
+        mode="deterministic",
+        call_tool=fake_tool,
+    ))
+    assert calls[0][0] == "get_sales"
+    assert calls[0][1] == {
+        "product_id": "PBMP-CORE",
+        "geography": "IN",
+        "start_date": "2026-01-01",
+        "end_date": "2026-03-31",
+    }
+    assert result["agent_id"] == "AGT.003"
+
+    calls.clear()
+    result = asyncio.run(run_agent(
+        "show the sales forecast for product PBMP-CORE geography IN from 2026-04-01 to 2026-06-30",
+        "user-1",
+        "local",
+        mode="deterministic",
+        call_tool=fake_tool,
+    ))
+    assert calls[0][0] == "get_sales_forecast"
+
+
+def test_project_status_uses_stored_actuals_only():
+    calls = []
+
+    async def fake_tool(name, arguments, user_id, society_id):
+        calls.append((name, arguments))
+        return '{"actual_cost": 7240000, "budget": 10000000}'
+
+    result = asyncio.run(run_agent(
+        "what is the status of project alpha",
+        "user-1",
+        "local",
+        mode="deterministic",
+        call_tool=fake_tool,
+    ))
+    assert calls == [("get_project_actuals", {"project_id": "alpha"})]
+    assert result["tool"] == "evaluate_project_status"
+    assert '"status": "Green"' in result["response"]
+
+
+def test_the_factory_returns_only_bound_agents():
+    from pbmp_agent.factory import runnable_agents
+
+    agents = runnable_agents()
+    assert agents
+    assert all(agent.tools_bound for agent in agents)
+    assert "AGT.005" in [agent.agent_id for agent in agents]
 
 
 def test_project_record_reads_use_the_stored_tool():

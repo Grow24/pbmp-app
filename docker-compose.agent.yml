@@ -72,6 +72,7 @@ services:
       LITELLM_BASE_URL: http://pbmp-llm-gateway:4000/v1
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
       PBMP_CHECKPOINT_URL: postgresql://pbmp:${PBMP_CHECKPOINT_PASSWORD:-pbmp}@pbmp-agent-postgres:5432/pbmp_agent
+      PBMP_VALKEY_URL: redis://pbmp-valkey:6379/0
       PBMP_OTEL: ${PBMP_OTEL:-}
     expose:
       - "8091"
@@ -81,6 +82,8 @@ services:
       pbmp-mcp-server:
         condition: service_healthy
       pbmp-agent-postgres:
+        condition: service_started
+      pbmp-valkey:
         condition: service_started
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8091/health', timeout=3)"]

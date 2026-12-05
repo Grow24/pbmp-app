@@ -3,6 +3,7 @@
 from pbmp_agent.definitions import (
     BOUND_INTENTION_TOOLS,
     PROJECT_RECORD_INTENTIONS,
+    SALES_INTENTIONS,
     AgentDefinition,
     specialist_for,
 )
@@ -32,8 +33,25 @@ def authorize(user: UserContext, intention: StructuredIntention) -> AgentDefinit
         raise AuthorizationError(f"{agent.agent_id} is not allowed to run {intention.intention}.")
     if intention.intention in PROJECT_RECORD_INTENTIONS and not (intention.project_id or "").strip():
         raise AuthorizationError("A project id is required. Call list_projects and use an id from that list.")
+    if intention.intention in SALES_INTENTIONS and not _sales_fields(intention):
+        raise AuthorizationError(
+            "Sales need a product id, a geography, a start date, and an end date from the question."
+        )
     if intention.intention == "raise_ticket" and not (intention.title or "").strip():
         raise AuthorizationError("Say what the ticket is for.")
     if intention.intention == "validate_rule" and not (intention.rule_id or "").strip():
         raise AuthorizationError("A stored rule id is required, such as BL-1.")
     return agent
+
+
+def _sales_fields(intention: StructuredIntention) -> bool:
+    product = (intention.product_id or "").strip()
+    geography = (intention.geography or "").strip()
+    start = (intention.start_date or "").strip()
+    end = (intention.end_date or "").strip()
+    return bool(product and geography and _date(start) and _date(end))
+
+
+def _date(value: str) -> bool:
+    parts = value.split("-")
+    return len(parts) == 3 and len(parts[0]) == 4 and all(part.isdigit() for part in parts)

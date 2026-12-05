@@ -7,12 +7,14 @@ import re
 from pbmp_agent.intention import IntentionProposal
 
 INTERPRET_INSTRUCTIONS = """Convert the user message into one JSON object for PBMP.
-Allowed intention values are only "list_projects", "get_project", "get_project_actuals", "get_project_risks", "get_project_benefits", "retrieve_rights", "retrieve_obligations", "retrieve_bye_law", "validate_rule", "raise_ticket", "retrieve_ticket_status", "retrieve_dues", "calculate_penalty", "retrieve_payments", and "retrieve_governance_rule".
+Allowed intention values are only "list_projects", "get_project", "get_project_actuals", "get_project_risks", "get_project_benefits", "evaluate_project_status", "retrieve_rights", "retrieve_obligations", "retrieve_bye_law", "validate_rule", "raise_ticket", "retrieve_ticket_status", "retrieve_dues", "calculate_penalty", "retrieve_payments", "retrieve_sales", "retrieve_sales_forecast", and "retrieve_governance_rule".
+Use evaluate_project_status when the user asks for a project's status. Do not send budget or actual cost.
+Use retrieve_sales for stored sales actuals and retrieve_sales_forecast for a stored forecast. Copy product_id, geography, start_date, and end_date only from the user's words.
 Use retrieve_bye_law for bye-laws, retrieve_rights for member rights, retrieve_obligations for member obligations, and validate_rule only when the user names a rule id.
 Use raise_ticket when the user asks to open a ticket, and put their words in title. Use retrieve_ticket_status for an existing ticket.
 Use retrieve_dues, calculate_penalty, and retrieve_payments for stored society money questions. Use retrieve_governance_rule for quorum or governance.
-Fields: intention, project_id, title, ticket_id, unit_id, rule_id, topic, limit, offset.
-Do not invent a project id, ticket id, unit id, rule id, or amount. Leave a field null when the user did not say it.
+Fields: intention, project_id, product_id, geography, start_date, end_date, title, ticket_id, unit_id, rule_id, topic, limit, offset.
+Do not invent a project id, product id, geography, date, ticket id, unit id, rule id, or amount. Leave a field null when the user did not say it.
 Do not return a society id. If the message is none of these, set intention to "unsupported".
 Return JSON only."""
 
@@ -74,6 +76,8 @@ def _interpret_for_tests(message: str) -> IntentionProposal:
     text = message.strip().lower()
     if "list" in text and "project" in text:
         return IntentionProposal(intention="list_projects")
+    if "sales" in text:
+        return _sales_proposal(text)
     match = re.search(r"\bproject\s+([a-z0-9][a-z0-9_-]*)", text)
     project_id = match.group(1) if match else None
     if "actual" in text or "spend" in text:
@@ -82,7 +86,9 @@ def _interpret_for_tests(message: str) -> IntentionProposal:
         return IntentionProposal(intention="get_project_risks", project_id=project_id)
     if "benefit" in text:
         return IntentionProposal(intention="get_project_benefits", project_id=project_id)
-    if project_id and any(word in text for word in ("get", "show", "read", "open", "status")):
+    if project_id and "status" in text:
+        return IntentionProposal(intention="evaluate_project_status", project_id=project_id)
+    if project_id and any(word in text for word in ("get", "show", "read", "open")):
         return IntentionProposal(intention="get_project", project_id=project_id)
     if "bye" in text:
         if "obligation" in text:
@@ -115,6 +121,20 @@ def _interpret_for_tests(message: str) -> IntentionProposal:
             ticket_id=ticket.group(1).upper() if ticket else None,
         )
     return IntentionProposal(intention="unsupported")
+
+
+def _sales_proposal(text: str) -> IntentionProposal:
+    product = re.search(r"\bproduct\s+([a-z0-9-]+)", text)
+    geography = re.search(r"\bgeography\s+([a-z]{2})\b", text)
+    dates = re.findall(r"\d{4}-\d{2}-\d{2}", text)
+    intention = "retrieve_sales_forecast" if "forecast" in text else "retrieve_sales"
+    return IntentionProposal(
+        intention=intention,
+        product_id=product.group(1).upper() if product else None,
+        geography=geography.group(1).upper() if geography else None,
+        start_date=dates[0] if dates else None,
+        end_date=dates[1] if len(dates) > 1 else None,
+    )
 
 
 def _unit_id(text: str) -> str | None:

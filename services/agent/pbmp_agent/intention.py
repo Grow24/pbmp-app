@@ -26,9 +26,16 @@ class StructuredIntention(BaseModel):
         "retrieve_dues",
         "calculate_penalty",
         "retrieve_payments",
+        "retrieve_sales",
+        "retrieve_sales_forecast",
         "retrieve_governance_rule",
+        "evaluate_project_status",
     ]
     project_id: str | None = None
+    product_id: str | None = None
+    geography: str | None = None
+    start_date: str | None = None
+    end_date: str | None = None
     title: str | None = None
     ticket_id: str | None = None
     unit_id: str | None = None
@@ -43,6 +50,10 @@ class IntentionProposal(BaseModel):
 
     intention: str
     project_id: str | None = None
+    product_id: str | None = None
+    geography: str | None = None
+    start_date: str | None = None
+    end_date: str | None = None
     title: str | None = None
     ticket_id: str | None = None
     unit_id: str | None = None

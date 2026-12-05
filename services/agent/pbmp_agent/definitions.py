@@ -39,7 +39,10 @@ AGENTS: tuple[AgentDefinition, ...] = (
             "retrieve_dues",
             "calculate_penalty",
             "retrieve_payments",
+            "retrieve_sales",
+            "retrieve_sales_forecast",
             "retrieve_governance_rule",
+            "evaluate_project_status",
         ],
         knowledge=[],
         tools=[],
@@ -74,10 +77,10 @@ AGENTS: tuple[AgentDefinition, ...] = (
         agent_id="AGT.003",
         name="Finance Agent",
         competency="Financial Mgmt",
-        intentions=["retrieve_dues", "calculate_penalty", "retrieve_payments"],
-        knowledge=["Stored dues and payments"],
-        tools=["calculate_dues", "calculate_penalty", "get_payments"],
-        authority="Read stored dues and payments. Penalty uses the stored rate. This is not a live ledger.",
+        intentions=["retrieve_dues", "calculate_penalty", "retrieve_payments", "retrieve_sales", "retrieve_sales_forecast"],
+        knowledge=["Stored dues, payments, and sales rows"],
+        tools=["calculate_dues", "calculate_penalty", "get_payments", "get_sales", "get_sales_forecast"],
+        authority="Read stored dues, payments, and sales. Penalty uses the stored rate. These rows are not a live ledger.",
         llm_alias="pbmp-reasoning",
         tools_bound=True,
     ),
@@ -102,6 +105,7 @@ AGENTS: tuple[AgentDefinition, ...] = (
             "get_project_actuals",
             "get_project_risks",
             "get_project_benefits",
+            "evaluate_project_status",
         ],
         knowledge=["PBMP project register"],
         tools=[
@@ -133,7 +137,10 @@ BOUND_INTENTION_TOOLS: dict[str, str] = {
     "retrieve_dues": "calculate_dues",
     "calculate_penalty": "calculate_penalty",
     "retrieve_payments": "get_payments",
+    "retrieve_sales": "get_sales",
+    "retrieve_sales_forecast": "get_sales_forecast",
     "retrieve_governance_rule": "get_governance_rule",
+    "evaluate_project_status": "get_project_actuals",
 }
 
 PROJECT_RECORD_INTENTIONS = {
@@ -141,7 +148,10 @@ PROJECT_RECORD_INTENTIONS = {
     "get_project_actuals",
     "get_project_risks",
     "get_project_benefits",
+    "evaluate_project_status",
 }
+
+SALES_INTENTIONS = {"retrieve_sales", "retrieve_sales_forecast"}
 
 
 def agent_by_id(agent_id: str) -> AgentDefinition:

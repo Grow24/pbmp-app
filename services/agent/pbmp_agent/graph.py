@@ -1,5 +1,6 @@
 """One PBMP graph. The model interprets and phrases. PBMP validates, authorizes, and calls the tool."""
 
+import json
 from typing import Any, TypedDict
 
 from langgraph.graph import END, StateGraph
@@ -18,6 +19,10 @@ class AgentState(TypedDict, total=False):
     agent_id: str
     intention: str
     project_id: str | None
+    product_id: str | None
+    geography: str | None
+    start_date: str | None
+    end_date: str | None
     title: str | None
     ticket_id: str | None
     unit_id: str | None
@@ -41,6 +46,10 @@ def build_graph(call_tool, checkpointer=None):
         return {
             "intention": proposal.intention,
             "project_id": proposal.project_id,
+            "product_id": proposal.product_id,
+            "geography": proposal.geography,
+            "start_date": proposal.start_date,
+            "end_date": proposal.end_date,
             "title": proposal.title,
             "ticket_id": proposal.ticket_id,
             "unit_id": proposal.unit_id,
@@ -55,6 +64,10 @@ def build_graph(call_tool, checkpointer=None):
             parsed = StructuredIntention.model_validate({
                 "intention": state.get("intention"),
                 "project_id": state.get("project_id"),
+                "product_id": state.get("product_id"),
+                "geography": state.get("geography"),
+                "start_date": state.get("start_date"),
+                "end_date": state.get("end_date"),
                 "title": state.get("title"),
                 "ticket_id": state.get("ticket_id"),
                 "unit_id": state.get("unit_id"),
@@ -68,6 +81,10 @@ def build_graph(call_tool, checkpointer=None):
         return {
             "intention": parsed.intention,
             "project_id": parsed.project_id,
+            "product_id": parsed.product_id,
+            "geography": parsed.geography,
+            "start_date": parsed.start_date,
+            "end_date": parsed.end_date,
             "title": parsed.title,
             "ticket_id": parsed.ticket_id,
             "unit_id": parsed.unit_id,
@@ -86,6 +103,10 @@ def build_graph(call_tool, checkpointer=None):
                 StructuredIntention(
                     intention=state["intention"],
                     project_id=state.get("project_id"),
+                    product_id=state.get("product_id"),
+                    geography=state.get("geography"),
+                    start_date=state.get("start_date"),
+                    end_date=state.get("end_date"),
                     title=state.get("title"),
                     ticket_id=state.get("ticket_id"),
                     unit_id=state.get("unit_id"),
@@ -108,7 +129,7 @@ def build_graph(call_tool, checkpointer=None):
         arguments: dict[str, Any] = {}
         if intention == "list_projects":
             arguments = {"limit": state.get("limit") or 5, "offset": state.get("offset") or 0}
-        elif intention in {"get_project", "get_project_actuals", "get_project_benefits"}:
+        elif intention in {"get_project", "get_project_actuals", "get_project_benefits", "evaluate_project_status"}:
             arguments = {"project_id": state.get("project_id")}
         elif intention == "get_project_risks":
             arguments = {"project_id": state.get("project_id"), "limit": state.get("limit") or 5}
@@ -128,11 +149,24 @@ def build_graph(call_tool, checkpointer=None):
             arguments = {"society_id": society_id, "unit_id": state.get("unit_id")}
         elif intention == "retrieve_governance_rule":
             arguments = {"society_id": society_id, "topic": state.get("topic")}
+        elif intention in {"retrieve_sales", "retrieve_sales_forecast"}:
+            arguments = {
+                "product_id": state.get("product_id"),
+                "geography": state.get("geography"),
+                "start_date": state.get("start_date"),
+                "end_date": state.get("end_date"),
+            }
         arguments = {key: value for key, value in arguments.items() if value is not None}
         try:
             body = await call_tool(tool, arguments, state.get("user_id", ""), society_id)
         except Exception as error:
             return {"tool": tool, "error": str(error)}
+        if intention == "evaluate_project_status":
+            try:
+                body = _status_from_stored_actuals(body, state.get("message", ""))
+            except (ValueError, KeyError, TypeError) as error:
+                return {"tool": "evaluate_project_status", "error": f"Stored actuals could not be read. {error}"}
+            return {"tool": "evaluate_project_status", "tool_result": body}
         return {"tool": tool, "tool_result": body}
 
     async def phrase(state: AgentState) -> AgentState:
@@ -156,6 +190,29 @@ def build_graph(call_tool, checkpointer=None):
     graph.add_edge("invoke_tool", "phrase")
     graph.add_edge("phrase", END)
     return graph.compile(checkpointer=checkpointer)
+
+
+def _status_from_stored_actuals(body: str, message: str) -> str:
+    """Apply the PBMP status rule to numbers that came from get_project_actuals."""
+    data = json.loads(body)
+    actual = float(data["actual_cost"])
+    budget = float(data["budget"])
+    text = message.lower()
+    approved = "variance" in text and "approv" in text
+    if actual > budget * 1.1 and not approved:
+        status = "Red"
+    elif actual > budget:
+        status = "Amber"
+    else:
+        status = "Green"
+    return json.dumps({
+        "status": status,
+        "actual_cost": actual,
+        "budget": budget,
+        "variance_approved": approved,
+        "source": "stored",
+        "rule": "Red if actual_cost > budget * 1.10 and the variance is not approved. Amber if actual_cost > budget. Otherwise Green.",
+    })
 
 
 async def run_agent(

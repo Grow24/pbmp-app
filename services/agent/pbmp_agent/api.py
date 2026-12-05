@@ -10,20 +10,31 @@ from pydantic import BaseModel, Field
 
 from pbmp_agent import __version__
 from pbmp_agent.definitions import AGENTS, AgentDefinition
+from pbmp_agent.factory import runnable_agents
 from pbmp_agent.graph import run_agent
 from pbmp_agent.llm import llm_mode
 from pbmp_agent.mcp_client import call_registered_tool
 
 def setup_telemetry(application: FastAPI) -> None:
-    if os.environ.get("PBMP_OTEL", "").strip() != "local":
+    mode = os.environ.get("PBMP_OTEL", "").strip()
+    if not mode:
         return
     from opentelemetry import trace
     from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
     from opentelemetry.sdk.trace import TracerProvider
     from opentelemetry.sdk.trace.export import BatchSpanProcessor, ConsoleSpanExporter
 
+    if mode == "local":
+        exporter = ConsoleSpanExporter()
+    elif mode.startswith("http://") or mode.startswith("https://"):
+        from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+
+        endpoint = mode if mode.rstrip("/").endswith("/v1/traces") else mode.rstrip("/") + "/v1/traces"
+        exporter = OTLPSpanExporter(endpoint=endpoint)
+    else:
+        return
     provider = TracerProvider()
-    provider.add_span_processor(BatchSpanProcessor(ConsoleSpanExporter()))
+    provider.add_span_processor(BatchSpanProcessor(exporter))
     trace.set_tracer_provider(provider)
     FastAPIInstrumentor.instrument_app(application)
 
@@ -44,9 +55,36 @@ async def lifespan(application: FastAPI):
         except Exception as error:
             application.state.checkpointer = None
             print(f"Checkpoint store is not available: {error}")
+    application.state.queue = None
+    valkey_url = os.environ.get("PBMP_VALKEY_URL", "").strip()
+    if valkey_url:
+        try:
+            from pbmp_agent.queue import AgentQueue
+
+            queue = AgentQueue(valkey_url)
+
+            async def run_job(job: dict) -> dict:
+                return await run_agent(
+                    job["message"],
+                    job["user_id"],
+                    job["society_id"],
+                    mode=llm_mode(),
+                    call_tool=call_registered_tool,
+                    thread_id=job.get("thread_id"),
+                    checkpointer=application.state.checkpointer,
+                )
+
+            await queue.open(run_job)
+            application.state.queue = queue
+        except Exception as error:
+            application.state.queue = None
+            print(f"Valkey queue is not available: {error}")
     try:
         yield
     finally:
+        queue_to_close = getattr(application.state, "queue", None)
+        if queue_to_close is not None:
+            await queue_to_close.close()
         if saver_cm is not None and application.state.checkpointer is not None:
             await saver_cm.__aexit__(None, None, None)
 
@@ -106,7 +144,7 @@ def health() -> HealthResponse:
 @app.get("/agents", response_model=list[AgentDefinition])
 def agents(authorization: str | None = Header(default=None)) -> list[AgentDefinition]:
     require_channel_token(authorization)
-    return list(AGENTS)
+    return runnable_agents()
 
 
 @app.post("/intentions", response_model=IntentionResponse)
@@ -115,15 +153,33 @@ async def intentions(
     authorization: str | None = Header(default=None),
 ) -> IntentionResponse:
     require_channel_token(authorization)
-    state = await run_agent(
-        body.message,
-        body.user_id,
-        body.society_id,
-        mode=llm_mode(),
-        call_tool=call_registered_tool,
-        thread_id=body.thread_id,
-        checkpointer=getattr(app.state, "checkpointer", None),
-    )
+    queue = getattr(app.state, "queue", None)
+    if queue is not None:
+        from uuid import uuid4
+
+        try:
+            state = await queue.submit({
+                "job_id": str(uuid4()),
+                "message": body.message,
+                "user_id": body.user_id,
+                "society_id": body.society_id,
+                "thread_id": body.thread_id,
+            })
+        except TimeoutError as error:
+            raise HTTPException(status_code=504, detail=str(error)) from error
+        except Exception as error:
+            print(f"Valkey job failed, running the agent directly: {error}")
+            queue = None
+    if queue is None:
+        state = await run_agent(
+            body.message,
+            body.user_id,
+            body.society_id,
+            mode=llm_mode(),
+            call_tool=call_registered_tool,
+            thread_id=body.thread_id,
+            checkpointer=getattr(app.state, "checkpointer", None),
+        )
     return IntentionResponse(
         agent_id=state.get("agent_id"),
         intention=state.get("intention"),

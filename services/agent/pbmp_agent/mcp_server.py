@@ -69,6 +69,48 @@ if "get_project_benefits" in bound_tool_names():
         return await call_pbmp_tool("get_project_benefits", {"project_id": project_id.strip()})
 
 
+if "get_sales" in bound_tool_names():
+
+    @mcp.tool
+    async def get_sales(
+        user_id: str,
+        society_id: str,
+        product_id: str,
+        geography: str,
+        start_date: str,
+        end_date: str,
+    ) -> str:
+        """Read stored sales actuals. These rows are not a live finance feed."""
+        _guard(user_id, society_id)
+        return await call_pbmp_tool("get_sales", {
+            "product_id": product_id.strip(),
+            "geography": geography.strip(),
+            "start_date": start_date.strip(),
+            "end_date": end_date.strip(),
+        })
+
+
+if "get_sales_forecast" in bound_tool_names():
+
+    @mcp.tool
+    async def get_sales_forecast(
+        user_id: str,
+        society_id: str,
+        product_id: str,
+        geography: str,
+        start_date: str,
+        end_date: str,
+    ) -> str:
+        """Read stored sales forecast rows. Do not present them as actuals."""
+        _guard(user_id, society_id)
+        return await call_pbmp_tool("get_sales_forecast", {
+            "product_id": product_id.strip(),
+            "geography": geography.strip(),
+            "start_date": start_date.strip(),
+            "end_date": end_date.strip(),
+        })
+
+
 if "get_bye_law" in bound_tool_names():
 
     @mcp.tool
