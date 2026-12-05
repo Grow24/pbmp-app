@@ -11,7 +11,13 @@ from pbmp_agent.intention import StructuredIntention, UserContext
 
 
 def test_only_existing_project_tools_are_bound():
-    assert bound_tool_names() == ["get_project", "list_projects"]
+    assert bound_tool_names() == [
+        "get_project",
+        "get_project_actuals",
+        "get_project_benefits",
+        "get_project_risks",
+        "list_projects",
+    ]
     legal = specialist_for("retrieve_rights")
     assert legal is not None
     assert legal.agent_id == "AGT.001"
@@ -72,6 +78,49 @@ def test_unknown_request_does_not_call_a_tool():
     assert calls == []
     assert result["authorized"] is False
     assert "not one PBMP can run" in result["response"]
+
+
+def test_project_record_reads_use_the_stored_tool():
+    calls = []
+
+    async def fake_tool(name, arguments, user_id, society_id):
+        calls.append((name, arguments))
+        return '{"project_id":"alpha"}'
+
+    for message, tool in (
+        ("show actuals for project alpha", "get_project_actuals"),
+        ("show risks for project alpha", "get_project_risks"),
+        ("show benefits for project alpha", "get_project_benefits"),
+    ):
+        calls.clear()
+        result = asyncio.run(run_agent(
+            message,
+            "user-1",
+            "soc-1",
+            mode="deterministic",
+            call_tool=fake_tool,
+        ))
+        assert calls[0][0] == tool
+        assert calls[0][1]["project_id"] == "alpha"
+        assert result["authorized"] is True
+
+
+def test_actuals_without_an_id_do_not_call_a_tool():
+    calls = []
+
+    async def fake_tool(name, arguments, user_id, society_id):
+        calls.append(name)
+        return "{}"
+
+    result = asyncio.run(run_agent(
+        "show the actuals",
+        "user-1",
+        "soc-1",
+        mode="deterministic",
+        call_tool=fake_tool,
+    ))
+    assert calls == []
+    assert result["authorized"] is False
 
 
 def test_get_project_without_an_id_does_not_call_a_tool():

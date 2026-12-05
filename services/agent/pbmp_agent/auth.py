@@ -1,6 +1,11 @@
 """Authorization runs in PBMP code, before any tool call."""
 
-from pbmp_agent.definitions import BOUND_INTENTION_TOOLS, AgentDefinition, specialist_for
+from pbmp_agent.definitions import (
+    BOUND_INTENTION_TOOLS,
+    PROJECT_RECORD_INTENTIONS,
+    AgentDefinition,
+    specialist_for,
+)
 from pbmp_agent.intention import StructuredIntention, UserContext
 
 
@@ -25,6 +30,6 @@ def authorize(user: UserContext, intention: StructuredIntention) -> AgentDefinit
     tool = BOUND_INTENTION_TOOLS.get(intention.intention)
     if tool is None or tool not in agent.tools:
         raise AuthorizationError(f"{agent.agent_id} is not allowed to run {intention.intention}.")
-    if intention.intention == "get_project" and not (intention.project_id or "").strip():
+    if intention.intention in PROJECT_RECORD_INTENTIONS and not (intention.project_id or "").strip():
         raise AuthorizationError("A project id is required. Call list_projects and use an id from that list.")
     return agent

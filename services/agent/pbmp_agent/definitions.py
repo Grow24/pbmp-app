@@ -25,7 +25,13 @@ AGENTS: tuple[AgentDefinition, ...] = (
         agent_id="AGT.000",
         name="Master Agent",
         competency="Route a validated intention to one specialist",
-        intentions=["list_projects", "get_project"],
+        intentions=[
+            "list_projects",
+            "get_project",
+            "get_project_actuals",
+            "get_project_risks",
+            "get_project_benefits",
+        ],
         knowledge=[],
         tools=[],
         authority="Routing only. This agent does not call tools or write SQL.",
@@ -81,9 +87,21 @@ AGENTS: tuple[AgentDefinition, ...] = (
         agent_id="AGT.005",
         name="Project Agent",
         competency="Stored PBMP project records",
-        intentions=["list_projects", "get_project"],
+        intentions=[
+            "list_projects",
+            "get_project",
+            "get_project_actuals",
+            "get_project_risks",
+            "get_project_benefits",
+        ],
         knowledge=["PBMP project register"],
-        tools=["list_projects", "get_project"],
+        tools=[
+            "list_projects",
+            "get_project",
+            "get_project_actuals",
+            "get_project_risks",
+            "get_project_benefits",
+        ],
         authority="Read stored project records for an authenticated user. These are not a live finance feed.",
         llm_alias="pbmp-communication",
         tools_bound=True,
@@ -94,6 +112,16 @@ AGENTS: tuple[AgentDefinition, ...] = (
 BOUND_INTENTION_TOOLS: dict[str, str] = {
     "list_projects": "list_projects",
     "get_project": "get_project",
+    "get_project_actuals": "get_project_actuals",
+    "get_project_risks": "get_project_risks",
+    "get_project_benefits": "get_project_benefits",
+}
+
+PROJECT_RECORD_INTENTIONS = {
+    "get_project",
+    "get_project_actuals",
+    "get_project_risks",
+    "get_project_benefits",
 }
 
 

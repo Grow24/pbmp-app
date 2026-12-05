@@ -10,6 +10,9 @@ from mcp.client.stdio import StdioServerParameters, stdio_client
 ALLOWED_ARGUMENTS = {
     "list_projects": {"limit", "offset"},
     "get_project": {"project_id"},
+    "get_project_actuals": {"project_id"},
+    "get_project_risks": {"project_id", "limit"},
+    "get_project_benefits": {"project_id"},
 }
 
 

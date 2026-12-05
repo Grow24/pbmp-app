@@ -11,7 +11,13 @@ class UserContext(BaseModel):
 
 
 class StructuredIntention(BaseModel):
-    intention: Literal["list_projects", "get_project"]
+    intention: Literal[
+        "list_projects",
+        "get_project",
+        "get_project_actuals",
+        "get_project_risks",
+        "get_project_benefits",
+    ]
     project_id: str | None = None
     limit: int = Field(default=5, ge=1, le=20)
     offset: int = Field(default=0, ge=0)

@@ -7,10 +7,11 @@ import re
 from pbmp_agent.intention import IntentionProposal
 
 INTERPRET_INSTRUCTIONS = """Convert the user message into one JSON object for PBMP.
-Allowed intention values are only "list_projects" and "get_project".
+Allowed intention values are only "list_projects", "get_project", "get_project_actuals", "get_project_risks", and "get_project_benefits".
+Use get_project_actuals for stored budget or spend. Use get_project_risks for risks. Use get_project_benefits for benefits.
 Fields: intention (string), project_id (string or null), limit (integer or null), offset (integer or null).
 If the user did not give a project id, project_id must be null. Do not invent one.
-If the message is not a request to list projects or read one project, set intention to "unsupported".
+If the message is not one of those project reads, set intention to "unsupported".
 Return JSON only."""
 
 FORMULATE_INSTRUCTIONS = """Write a short answer using only the PBMP tool result in the user message.
@@ -71,6 +72,13 @@ def _interpret_for_tests(message: str) -> IntentionProposal:
     if "list" in text and "project" in text:
         return IntentionProposal(intention="list_projects")
     match = re.search(r"\bproject\s+([a-z0-9][a-z0-9_-]*)", text)
-    if match and any(word in text for word in ("get", "show", "read", "open", "status")):
-        return IntentionProposal(intention="get_project", project_id=match.group(1))
+    project_id = match.group(1) if match else None
+    if "actual" in text or "spend" in text:
+        return IntentionProposal(intention="get_project_actuals", project_id=project_id)
+    if "risk" in text:
+        return IntentionProposal(intention="get_project_risks", project_id=project_id)
+    if "benefit" in text:
+        return IntentionProposal(intention="get_project_benefits", project_id=project_id)
+    if project_id and any(word in text for word in ("get", "show", "read", "open", "status")):
+        return IntentionProposal(intention="get_project", project_id=project_id)
     return IntentionProposal(intention="unsupported")

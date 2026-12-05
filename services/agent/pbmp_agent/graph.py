@@ -80,8 +80,10 @@ def build_graph(call_tool, checkpointer=None):
         arguments: dict[str, Any] = {}
         if intention == "list_projects":
             arguments = {"limit": state.get("limit") or 5, "offset": state.get("offset") or 0}
-        elif intention == "get_project":
+        elif intention in {"get_project", "get_project_actuals", "get_project_benefits"}:
             arguments = {"project_id": state.get("project_id")}
+        elif intention == "get_project_risks":
+            arguments = {"project_id": state.get("project_id"), "limit": state.get("limit") or 5}
         try:
             body = await call_tool(intention, arguments, state.get("user_id", ""), state.get("society_id", ""))
         except Exception as error:

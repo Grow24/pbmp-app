@@ -39,6 +39,36 @@ if "get_project" in bound_tool_names():
         return await call_pbmp_tool("get_project", {"project_id": project_id.strip()})
 
 
+if "get_project_actuals" in bound_tool_names():
+
+    @mcp.tool
+    async def get_project_actuals(user_id: str, society_id: str, project_id: str) -> str:
+        """Read stored budget and actual cost for one project. This is not a live finance feed."""
+        _guard(user_id, society_id)
+        return await call_pbmp_tool("get_project_actuals", {"project_id": project_id.strip()})
+
+
+if "get_project_risks" in bound_tool_names():
+
+    @mcp.tool
+    async def get_project_risks(user_id: str, society_id: str, project_id: str, limit: int = 5) -> str:
+        """Read stored risks for one project. Do not invent a risk."""
+        _guard(user_id, society_id)
+        return await call_pbmp_tool(
+            "get_project_risks",
+            {"project_id": project_id.strip(), "limit": min(max(int(limit), 1), 20)},
+        )
+
+
+if "get_project_benefits" in bound_tool_names():
+
+    @mcp.tool
+    async def get_project_benefits(user_id: str, society_id: str, project_id: str) -> str:
+        """Read stored benefits for one project. Amounts are the stored case."""
+        _guard(user_id, society_id)
+        return await call_pbmp_tool("get_project_benefits", {"project_id": project_id.strip()})
+
+
 def main() -> None:
     host = os.environ.get("PBMP_MCP_HOST", "0.0.0.0")
     port = int(os.environ.get("PBMP_MCP_PORT", "8080"))
