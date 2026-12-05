@@ -1,7 +1,9 @@
 # Coolify services for the agent runtime.
 # pbmp-llm-gateway, pbmp-mcp-server, and pbmp-agent-service are the three services.
 # PostgreSQL stores LangGraph checkpoints only. Business data stays in MySQL.
-# MCP is not published on the host. The agent service is bound to localhost.
+# MCP is not published on the host. The agent is not published either.
+# Coolify's proxy reaches port 8091 on the container network. A host port
+# mapping makes that proxy return Bad Gateway.
 # Set OPENAI_API_KEY, LITELLM_MASTER_KEY, PBMP_AGENT_TOKEN, and the DB_* values
 # in Coolify or a private env file. Do not commit those values.
 
@@ -70,8 +72,8 @@ services:
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
       PBMP_CHECKPOINT_URL: postgresql://pbmp:${PBMP_CHECKPOINT_PASSWORD:-pbmp}@pbmp-agent-postgres:5432/pbmp_agent
       PBMP_OTEL: ${PBMP_OTEL:-}
-    ports:
-      - "127.0.0.1:8091:8091"
+    expose:
+      - "8091"
     depends_on:
       pbmp-llm-gateway:
         condition: service_started
