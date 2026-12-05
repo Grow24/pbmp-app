@@ -1,5 +1,6 @@
-# Coolify services for the agent runtime.
-# pbmp-llm-gateway, pbmp-mcp-server, and pbmp-agent-service are the three services.
+# Coolify services for the agent runtime and the Workbench.
+# pbmp-workbench is the screen to test. It calls pbmp-agent-service on the private network.
+# pbmp-llm-gateway, pbmp-mcp-server, and pbmp-agent-service stay private.
 # PostgreSQL stores LangGraph checkpoints only. Business data stays in MySQL.
 # MCP is not published on the host. The agent is not published either.
 # Coolify's proxy reaches port 8091 on the container network. A host port
@@ -87,3 +88,33 @@ services:
       timeout: 5s
       retries: 12
       start_period: 15s
+
+  pbmp-workbench:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      PORT: "8080"
+      NODE_ENV: production
+      DB_HOST: ${PBMP_MCP_DB_HOST:-host.containers.internal}
+      DB_PORT: ${DB_PORT:-3306}
+      DB_USER: ${DB_USER:-pbmp}
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_NAME: ${DB_NAME:-pbmp_workbench}
+      PBMP_AGENT_URL: http://pbmp-agent-service:8091
+      PBMP_AGENT_TOKEN: ${PBMP_AGENT_TOKEN}
+      PBMP_CHANNEL_USER_ID: ${PBMP_CHANNEL_USER_ID:-desktop}
+      PBMP_CHANNEL_SOCIETY_ID: ${PBMP_CHANNEL_SOCIETY_ID:-local}
+    extra_hosts:
+      - "host.containers.internal:host-gateway"
+    expose:
+      - "8080"
+    depends_on:
+      pbmp-agent-service:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
