@@ -1,6 +1,9 @@
+import dns from 'node:dns'
 import mysql from 'mysql2/promise'
 import dotenv from 'dotenv'
 
+// Docker advertises IPv6 first. MySQL accounts for '%' do not match an IPv6 client.
+dns.setDefaultResultOrder('ipv4first')
 dotenv.config()
 
 function envFirst(...keys) {
