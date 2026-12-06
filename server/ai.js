@@ -15,6 +15,14 @@ import {
   saveTeammate,
 } from './catalog.js'
 import { activeMcpCount, openMcpSession } from './mcp.js'
+import {
+  alreadyHandledWhatsAppMessage,
+  isWhatsAppStatusOnly,
+  readWhatsAppTexts,
+  rememberWhatsAppMessage,
+  verifyWhatsAppChallenge,
+  whatsAppReady,
+} from './whatsapp-channel.js'
 
 function agentBySlug(slug) {
   const agents = catalogSnapshot().agents.filter((item) => item.isActive !== false)
@@ -1791,28 +1799,13 @@ export function registerAiRoutes(app) {
     })
   })
 
-  function readWhatsAppTexts(body) {
-    const direct = String(body?.message || body?.text || '').trim()
-    if (direct) return [{ from: String(body?.from || body?.user_id || 'whatsapp'), text: direct }]
-    const found = []
-    for (const entry of body?.entry || []) {
-      for (const change of entry?.changes || []) {
-        for (const msg of change?.value?.messages || []) {
-          const text = String(msg?.text?.body || '').trim()
-          if (text) found.push({ from: String(msg.from || 'whatsapp'), text })
-        }
-      }
-    }
-    return found
-  }
+  app.get('/api/channels/whatsapp/status', (_req, res) => {
+    res.json(whatsAppReady())
+  })
 
   app.get('/api/channels/whatsapp', (req, res) => {
-    const expected = String(process.env.WHATSAPP_VERIFY_TOKEN || '')
-    const mode = String(req.query['hub.mode'] || '')
-    const token = String(req.query['hub.verify_token'] || '')
-    if (mode === 'subscribe' && expected && token === expected) {
-      return res.status(200).send(String(req.query['hub.challenge'] ?? ''))
-    }
+    const check = verifyWhatsAppChallenge(req.query)
+    if (check.ok) return res.status(200).send(check.challenge)
     return res.status(403).json({ error: 'WhatsApp verify token did not match' })
   })
 
@@ -1838,19 +1831,24 @@ export function registerAiRoutes(app) {
   }
 
   app.post('/api/channels/whatsapp', async (req, res) => {
+    if (isWhatsAppStatusOnly(req.body)) return res.json({ handled: false, ignored: 'status' })
     const items = readWhatsAppTexts(req.body).slice(0, 5)
     if (!items.length) return res.status(400).json({ error: 'Message is required' })
     let last = { handled: false }
     for (const item of items) {
+      if (alreadyHandledWhatsAppMessage(item.id)) {
+        last = { handled: true, duplicate: true, sent: false, response: '' }
+        continue
+      }
       const sender = item.from.replace(/[^\w.+-]/g, '').slice(0, 80) || 'whatsapp'
       const asked = await askAgent(item.text, `whatsapp:${sender}`, sender)
       if (asked.status !== 200) return res.status(asked.status).json(asked.body)
       const body = asked.body
-      const handled = Boolean(body.tool)
-      const response = handled ? String(body.response || '') : ''
-      const sent = handled ? await sendWhatsAppText(item.from, response) : false
+      const response = String(body.response || '')
+      const sent = response ? await sendWhatsAppText(item.from, response) : false
+      rememberWhatsAppMessage(item.id)
       last = {
-        handled,
+        handled: Boolean(body.tool) || Boolean(response),
         sent,
         agentId: body.agent_id || null,
         intention: body.intention || null,

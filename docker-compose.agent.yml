@@ -59,6 +59,14 @@ services:
     ports:
       - "127.0.0.1:6379:6379"
 
+  pbmp-otel:
+    image: otel/opentelemetry-collector:0.109.0
+    command: ["--config=/etc/otel/config.yaml"]
+    volumes:
+      - ./services/agent/otel-collector.yaml:/etc/otel/config.yaml:ro
+    expose:
+      - "4318"
+
   pbmp-agent-service:
     build:
       context: .
@@ -73,7 +81,7 @@ services:
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
       PBMP_CHECKPOINT_URL: postgresql://pbmp:${PBMP_CHECKPOINT_PASSWORD:-pbmp}@pbmp-agent-postgres:5432/pbmp_agent
       PBMP_VALKEY_URL: redis://pbmp-valkey:6379/0
-      PBMP_OTEL: ${PBMP_OTEL:-}
+      PBMP_OTEL: ${PBMP_OTEL:-http://pbmp-otel:4318}
     expose:
       - "8091"
     depends_on:
@@ -84,6 +92,8 @@ services:
       pbmp-agent-postgres:
         condition: service_started
       pbmp-valkey:
+        condition: service_started
+      pbmp-otel:
         condition: service_started
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8091/health', timeout=3)"]
