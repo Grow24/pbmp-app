@@ -19,6 +19,7 @@ Do not return a society id. If the message is none of these, set intention to "u
 Return JSON only."""
 
 FORMULATE_INSTRUCTIONS = """Write a short answer using only the PBMP tool result in the user message.
+Include every revenue, amount, penalty, budget, actual cost, currency, and date that is in that result. Do not leave a stored figure out.
 Do not add amounts, dates, project ids, or statuses that are not in that result.
 If the result says the record was not found, say that.
 If the result says it is stored, say that. Do not call it a live ledger, a filed statute, or a live resolution."""
@@ -63,12 +64,60 @@ def interpret(message: str, mode: str | None = None) -> IntentionProposal:
 def formulate(intention: str, tool_result: str, mode: str | None = None) -> str:
     selected = mode or llm_mode()
     if selected == "deterministic":
-        return f"PBMP result for {intention}: {tool_result}"
-    return _chat(
-        "pbmp-communication",
-        FORMULATE_INSTRUCTIONS,
-        f"Intention: {intention}\nPBMP tool result:\n{tool_result}",
-    ).strip()
+        reply = f"PBMP result for {intention}: {tool_result}"
+    else:
+        reply = _chat(
+            "pbmp-communication",
+            FORMULATE_INSTRUCTIONS,
+            f"Intention: {intention}\nPBMP tool result:\n{tool_result}",
+        ).strip()
+    return keep_stored_figures(reply, tool_result)
+
+
+_FIGURE_KEYS = ("revenue", "gross_margin", "amount", "penalty", "actual_cost", "budget")
+
+
+def keep_stored_figures(reply: str, tool_result: str) -> str:
+    """Add a stored figure when the phrased answer left it out. Never invents a number."""
+    try:
+        data = json.loads(tool_result)
+    except json.JSONDecodeError:
+        return reply
+    missing: list[str] = []
+
+    def walk(node) -> None:
+        if isinstance(node, dict):
+            currency = str(node.get("currency") or "").strip()
+            for key in _FIGURE_KEYS:
+                value = node.get(key)
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    continue
+                if _figure_present(reply, value):
+                    continue
+                label = key.replace("_", " ")
+                missing.append(f"{label} {_figure_text(value)} {currency}".strip())
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    walk(data)
+    if not missing:
+        return reply
+    return reply.rstrip() + " Stored figures: " + "; ".join(missing) + "."
+
+
+def _figure_text(value: int | float) -> str:
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    if isinstance(value, float):
+        return f"{value:.10f}".rstrip("0").rstrip(".")
+    return str(value)
+
+
+def _figure_present(reply: str, value: int | float) -> bool:
+    return _figure_text(value) in reply.replace(",", "")
 
 
 def _interpret_for_tests(message: str) -> IntentionProposal:

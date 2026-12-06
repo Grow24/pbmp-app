@@ -216,6 +216,19 @@ def test_project_status_uses_stored_actuals_only():
     assert '"status": "Green"' in result["response"]
 
 
+def test_a_sales_phrase_keeps_the_stored_revenue():
+    from pbmp_agent.llm import keep_stored_figures
+
+    reply = "The sales record is stored with product ID PBMP-CORE for geography IN."
+    result = '{"kind":"actual","rows":[{"revenue":4200000,"currency":"INR","gross_margin":1260000}]}'
+    fixed = keep_stored_figures(reply, result)
+    assert "4200000" in fixed
+    assert "1260000" in fixed
+    assert "INR" in fixed
+    again = keep_stored_figures(fixed, result)
+    assert again == fixed
+
+
 def test_the_factory_returns_only_bound_agents():
     from pbmp_agent.factory import runnable_agents
 
