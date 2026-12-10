@@ -180,6 +180,19 @@ export async function ensureSchema() {
     )
   `)
   await pool.query(`
+    CREATE TABLE IF NOT EXISTS whatsapp_messages (
+      id BIGINT AUTO_INCREMENT PRIMARY KEY,
+      public_id CHAR(36) NOT NULL,
+      wa_message_id VARCHAR(128) NULL,
+      sender VARCHAR(80) NOT NULL,
+      direction VARCHAR(8) NOT NULL,
+      text MEDIUMTEXT NOT NULL,
+      sent TINYINT NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_whatsapp_sender_id (sender, id)
+    )
+  `)
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS ai_messages (
       id CHAR(36) PRIMARY KEY,
       conversation_id CHAR(36) NOT NULL,

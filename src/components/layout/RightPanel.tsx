@@ -1,4 +1,4 @@
-import { Bot, FolderKanban, Highlighter, MessagesSquare, PanelLeftOpen, Sparkles, X } from 'lucide-react'
+import { Bot, FolderKanban, Highlighter, MessageCircle, MessagesSquare, PanelLeftOpen, Sparkles, X } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { AgentsPane } from '../ai/AgentsPane'
 import { AllChatsPane } from '../ai/AllChatsPane'
@@ -6,6 +6,7 @@ import { ArtifactsPane } from '../ai/ArtifactsPane'
 import { ChatPane } from '../ai/ChatPane'
 import { HighlightPane } from '../ai/HighlightPane'
 import { ProjectsPane } from '../ai/ProjectsPane'
+import { WhatsAppInboxPane } from '../ai/WhatsAppInboxPane'
 import { useWorkbench } from '../../context/WorkbenchContext'
 import type { RightTab } from '../../context/WorkbenchContext'
 
@@ -15,6 +16,7 @@ const tabs = [
   { id: 'artifacts', label: 'Artifacts' },
   { id: 'agents', label: 'Agents' },
   { id: 'highlight', label: 'Highlight' },
+  { id: 'whatsapp', label: 'WhatsApp' },
 ] as const
 
 type PanelTab = (typeof tabs)[number]['id']
@@ -83,6 +85,15 @@ export function RightPanel() {
         >
           <Highlighter className="h-4 w-4" />
         </RailButton>
+        <RailButton
+          label="WhatsApp"
+          onClick={() => {
+            setRightTab('whatsapp')
+            setRightOpen(true)
+          }}
+        >
+          <MessageCircle className="h-4 w-4" />
+        </RailButton>
       </aside>
     )
   }
@@ -100,7 +111,9 @@ export function RightPanel() {
                   ? 'Artifacts'
                   : rightTab === 'agents'
                     ? 'Agents'
-                    : 'Highlights'}
+                    : rightTab === 'whatsapp'
+                      ? 'WhatsApp'
+                      : 'Highlights'}
           </span>
           <span className="block text-[10px] text-slate-400">Drag the edge. It stops at the left line and the right side.</span>
         </span>
@@ -156,6 +169,7 @@ export function RightPanel() {
       {rightTab === 'artifacts' && <ArtifactsPane />}
       {rightTab === 'agents' && <AgentsPane />}
       {rightTab === 'highlight' && <HighlightPane />}
+      {rightTab === 'whatsapp' && <WhatsAppInboxPane />}
     </aside>
   )
 }

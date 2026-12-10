@@ -25,7 +25,7 @@ import type {
   ViewKind,
 } from '../types'
 
-export type RightTab = 'all-chats' | 'chat' | 'projects' | 'artifacts' | 'agents' | 'highlight'
+export type RightTab = 'all-chats' | 'chat' | 'projects' | 'artifacts' | 'agents' | 'highlight' | 'whatsapp'
 
 type WorkbenchContextValue = {
   loading: boolean

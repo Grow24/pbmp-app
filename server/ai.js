@@ -2,6 +2,13 @@ import { randomUUID } from 'node:crypto'
 import { runProgram } from './code-run.js'
 import { dbConfig, pool } from './db.js'
 import {
+  inboxKeyConfigured,
+  inboxKeyMatches,
+  listWhatsAppThread,
+  listWhatsAppThreads,
+  saveWhatsAppMessage,
+} from './whatsapp-inbox.js'
+import {
   catalogSnapshot,
   deleteAgent,
   deleteSkill,
@@ -1800,6 +1807,36 @@ export function registerAiRoutes(app) {
     })
   })
 
+  function requireInboxKey(req, res) {
+    if (!inboxKeyConfigured()) {
+      res.status(503).json({ error: 'WhatsApp inbox key is not set' })
+      return false
+    }
+    if (!inboxKeyMatches(req.get('x-whatsapp-inbox-key'))) {
+      res.status(401).json({ error: 'WhatsApp inbox key did not match' })
+      return false
+    }
+    return true
+  }
+
+  app.get('/api/channels/whatsapp/inbox', async (req, res) => {
+    if (!requireInboxKey(req, res)) return
+    try {
+      res.json({ threads: await listWhatsAppThreads(pool) })
+    } catch {
+      res.status(500).json({ error: 'WhatsApp inbox could not be read' })
+    }
+  })
+
+  app.get('/api/channels/whatsapp/inbox/:sender', async (req, res) => {
+    if (!requireInboxKey(req, res)) return
+    try {
+      res.json({ messages: await listWhatsAppThread(pool, req.params.sender) })
+    } catch {
+      res.status(500).json({ error: 'WhatsApp thread could not be read' })
+    }
+  })
+
   app.get('/api/channels/whatsapp/status', async (_req, res) => {
     const ready = whatsAppReady()
     const graph = await checkWhatsAppGraph()
@@ -1860,12 +1897,34 @@ export function registerAiRoutes(app) {
         continue
       }
       const sender = item.from.replace(/[^\w.+-]/g, '').slice(0, 80) || 'whatsapp'
+      try {
+        await saveWhatsAppMessage(pool, {
+          sender,
+          direction: 'in',
+          text: item.text,
+          waMessageId: item.id,
+        })
+      } catch (error) {
+        console.error('WhatsApp inbox could not store the incoming message', error?.message || error)
+      }
       const asked = await askAgent(item.text, `whatsapp:${sender}`, sender)
       if (asked.status !== 200) return res.status(asked.status).json(asked.body)
       const body = asked.body
       const response = String(body.response || '')
       const sendResult = response ? await sendWhatsAppText(item.from, response) : { ok: false, error: null }
       const sent = Boolean(sendResult.ok)
+      if (response) {
+        try {
+          await saveWhatsAppMessage(pool, {
+            sender,
+            direction: 'out',
+            text: response,
+            sent,
+          })
+        } catch (error) {
+          console.error('WhatsApp inbox could not store the reply', error?.message || error)
+        }
+      }
       rememberWhatsAppMessage(item.id)
       last = {
         handled: Boolean(body.tool) || Boolean(response),
