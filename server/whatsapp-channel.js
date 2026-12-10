@@ -81,6 +81,35 @@ export function whatsAppReady(env = process.env) {
   }
 }
 
+/** Checks whether WHATSAPP_TOKEN can read WHATSAPP_PHONE_NUMBER_ID. Never returns the token. */
+export async function checkWhatsAppGraph(env = process.env, fetchImpl = fetch) {
+  const token = String(env.WHATSAPP_TOKEN || '').trim()
+  const phoneId = String(env.WHATSAPP_PHONE_NUMBER_ID || '').trim()
+  if (!token || !phoneId) {
+    return { ok: false, status: 0, phoneNumberId: phoneId || null, displayPhoneNumber: null, error: 'missing_token_or_phone_id' }
+  }
+  try {
+    const upstream = await fetchImpl(
+      `https://graph.facebook.com/v21.0/${encodeURIComponent(phoneId)}?fields=display_phone_number,verified_name`,
+      { headers: { Authorization: `Bearer ${token}` } },
+    )
+    const body = await upstream.json().catch(() => ({}))
+    const err = body?.error || null
+    return {
+      ok: upstream.ok,
+      status: upstream.status,
+      phoneNumberId: phoneId,
+      displayPhoneNumber: body.display_phone_number || null,
+      verifiedName: body.verified_name || null,
+      error: err
+        ? { code: err.code || null, type: err.type || null, message: String(err.message || '').slice(0, 300) }
+        : null,
+    }
+  } catch {
+    return { ok: false, status: 0, phoneNumberId: phoneId, displayPhoneNumber: null, error: { code: null, type: 'network', message: 'Graph request failed' } }
+  }
+}
+
 export function verifyWhatsAppChallenge(query, env = process.env) {
   const expected = String(env.WHATSAPP_VERIFY_TOKEN || '')
   const mode = String(query['hub.mode'] || '')

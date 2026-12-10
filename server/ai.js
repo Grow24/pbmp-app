@@ -17,6 +17,7 @@ import {
 import { activeMcpCount, openMcpSession } from './mcp.js'
 import {
   alreadyHandledWhatsAppMessage,
+  checkWhatsAppGraph,
   isWhatsAppStatusOnly,
   readWhatsAppTexts,
   rememberWhatsAppMessage,
@@ -1799,8 +1800,10 @@ export function registerAiRoutes(app) {
     })
   })
 
-  app.get('/api/channels/whatsapp/status', (_req, res) => {
-    res.json(whatsAppReady())
+  app.get('/api/channels/whatsapp/status', async (_req, res) => {
+    const ready = whatsAppReady()
+    const graph = await checkWhatsAppGraph()
+    res.json({ ...ready, graph })
   })
 
   app.get('/api/channels/whatsapp', (req, res) => {
@@ -1813,7 +1816,9 @@ export function registerAiRoutes(app) {
     const token = String(process.env.WHATSAPP_TOKEN || '').trim()
     const phoneId = String(process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim()
     const toDigits = String(to || '').replace(/[^\d]/g, '')
-    if (!token || !phoneId || !toDigits) return false
+    if (!token || !phoneId || !toDigits) {
+      return { ok: false, error: { code: null, type: 'config', message: 'missing_token_phone_or_recipient' } }
+    }
     const upstream = await fetch(`https://graph.facebook.com/v21.0/${phoneId}/messages`, {
       method: 'POST',
       headers: {
@@ -1827,7 +1832,21 @@ export function registerAiRoutes(app) {
         text: { body: String(text || '').slice(0, 4000) },
       }),
     })
-    return upstream.ok
+    if (upstream.ok) return { ok: true, error: null }
+    const body = await upstream.json().catch(() => ({}))
+    const err = body?.error || {}
+    const error = {
+      code: err.code || upstream.status,
+      type: err.type || null,
+      message: String(err.message || upstream.statusText || 'Graph send failed').slice(0, 300),
+    }
+    console.error('WhatsApp Graph send failed', {
+      status: upstream.status,
+      phoneNumberId: phoneId,
+      toSuffix: toDigits.slice(-4),
+      error,
+    })
+    return { ok: false, error }
   }
 
   app.post('/api/channels/whatsapp', async (req, res) => {
@@ -1845,11 +1864,13 @@ export function registerAiRoutes(app) {
       if (asked.status !== 200) return res.status(asked.status).json(asked.body)
       const body = asked.body
       const response = String(body.response || '')
-      const sent = response ? await sendWhatsAppText(item.from, response) : false
+      const sendResult = response ? await sendWhatsAppText(item.from, response) : { ok: false, error: null }
+      const sent = Boolean(sendResult.ok)
       rememberWhatsAppMessage(item.id)
       last = {
         handled: Boolean(body.tool) || Boolean(response),
         sent,
+        sendError: sendResult.error || null,
         agentId: body.agent_id || null,
         intention: body.intention || null,
         authorized: Boolean(body.authorized),

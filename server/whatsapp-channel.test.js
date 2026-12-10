@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   alreadyHandledWhatsAppMessage,
+  checkWhatsAppGraph,
   isWhatsAppStatusOnly,
   readWhatsAppTexts,
   rememberWhatsAppMessage,
@@ -48,4 +49,22 @@ test('readiness names the three missing values and not their contents', () => {
   assert.equal(ready.ready, false)
   assert.deepEqual(ready.missing, ['WHATSAPP_VERIFY_TOKEN', 'WHATSAPP_TOKEN', 'WHATSAPP_PHONE_NUMBER_ID'])
   assert.equal(JSON.stringify(ready).includes('secret-value'), false)
+})
+
+test('graph check reports Meta errors without returning the token', async () => {
+  const env = {
+    WHATSAPP_TOKEN: 'secret-token-value',
+    WHATSAPP_PHONE_NUMBER_ID: '1439887903170137',
+  }
+  const fakeFetch = async () => ({
+    ok: false,
+    status: 400,
+    json: async () => ({ error: { code: 100, type: 'OAuthException', message: 'Unsupported get request' } }),
+  })
+  const graph = await checkWhatsAppGraph(env, fakeFetch)
+  assert.equal(graph.ok, false)
+  assert.equal(graph.status, 400)
+  assert.equal(graph.phoneNumberId, '1439887903170137')
+  assert.equal(graph.error.code, 100)
+  assert.equal(JSON.stringify(graph).includes('secret-token-value'), false)
 })
