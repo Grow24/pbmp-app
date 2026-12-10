@@ -317,6 +317,41 @@ def test_checkpointer_runs_without_a_request_thread_id():
     assert "alpha" in result["response"]
 
 
+def test_unsupported_turn_does_not_poison_the_next_thread_message():
+    from langgraph.checkpoint.memory import MemorySaver
+
+    async def fake_tool(name, arguments, user_id, society_id):
+        return '{"projects":[{"project_id":"alpha"}],"total":1}'
+
+    memory = MemorySaver()
+    denied = asyncio.run(run_agent(
+        "what is the weather",
+        "wa-user",
+        "local",
+        mode="deterministic",
+        call_tool=fake_tool,
+        thread_id="whatsapp:wa-user",
+        checkpointer=memory,
+    ))
+    assert denied["authorized"] is False
+    assert "pydantic" not in denied["response"].lower()
+    assert "list projects" in denied["response"].lower()
+
+    allowed = asyncio.run(run_agent(
+        "list projects",
+        "wa-user",
+        "local",
+        mode="deterministic",
+        call_tool=fake_tool,
+        thread_id="whatsapp:wa-user",
+        checkpointer=memory,
+    ))
+    assert allowed["authorized"] is True
+    assert allowed["intention"] == "list_projects"
+    assert "alpha" in allowed["response"]
+    assert "literal_error" not in allowed["response"]
+
+
 def test_channel_token_is_required(monkeypatch):
     monkeypatch.setenv("PBMP_AGENT_TOKEN", "test-channel-token")
     monkeypatch.setenv("PBMP_LLM_MODE", "deterministic")

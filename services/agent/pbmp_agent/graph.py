@@ -39,7 +39,18 @@ class AgentState(TypedDict, total=False):
 
 def build_graph(call_tool, checkpointer=None):
     async def receive(state: AgentState) -> AgentState:
-        return {"message": state.get("message", "").strip()}
+        # Clear sticky checkpoint fields so a prior unsupported turn cannot
+        # poison the next WhatsApp or chat message on the same thread.
+        return {
+            "message": state.get("message", "").strip(),
+            "error": "",
+            "tool": "",
+            "tool_result": "",
+            "response": "",
+            "authorized": False,
+            "agent_id": "",
+            "intention": "",
+        }
 
     async def interpret_intention(state: AgentState) -> AgentState:
         proposal: IntentionProposal = interpret(state["message"], state.get("mode"))
@@ -60,6 +71,14 @@ def build_graph(call_tool, checkpointer=None):
         }
 
     async def validate(state: AgentState) -> AgentState:
+        if state.get("intention") == "unsupported":
+            return {
+                "error": (
+                    "PBMP can answer stored project, society, ticket, sales, and governance questions. "
+                    "Try list projects, what are the bye-laws, or calculate the penalty."
+                ),
+                "authorized": False,
+            }
         try:
             parsed = StructuredIntention.model_validate({
                 "intention": state.get("intention"),
