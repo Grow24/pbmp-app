@@ -20,7 +20,7 @@ test('a Meta text message is read without needing the phone token', () => {
       }],
     }],
   })
-  assert.deepEqual(items, [{ from: '919800000000', text: 'list projects', id: 'wamid.1' }])
+  assert.deepEqual(items, [{ from: '919800000000', text: 'list projects', choice: '', kind: 'text', id: 'wamid.1' }])
 })
 
 test('a delivery receipt is ignored', () => {

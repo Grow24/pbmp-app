@@ -31,6 +31,7 @@ import {
   verifyWhatsAppChallenge,
   whatsAppReady,
 } from './whatsapp-channel.js'
+import { menuMessages, phraseForChoice, wantsMenu } from './whatsapp-interactive.js'
 
 function agentBySlug(slug) {
   const agents = catalogSnapshot().agents.filter((item) => item.isActive !== false)
@@ -1849,7 +1850,7 @@ export function registerAiRoutes(app) {
     return res.status(403).json({ error: 'WhatsApp verify token did not match' })
   })
 
-  async function sendWhatsAppText(to, text) {
+  async function sendWhatsAppPayload(to, payload) {
     const token = String(process.env.WHATSAPP_TOKEN || '').trim()
     const phoneId = String(process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim()
     const toDigits = String(to || '').replace(/[^\d]/g, '')
@@ -1865,8 +1866,7 @@ export function registerAiRoutes(app) {
       body: JSON.stringify({
         messaging_product: 'whatsapp',
         to: toDigits,
-        type: 'text',
-        text: { body: String(text || '').slice(0, 4000) },
+        ...payload,
       }),
     })
     if (upstream.ok) return { ok: true, error: null }
@@ -1886,6 +1886,39 @@ export function registerAiRoutes(app) {
     return { ok: false, error }
   }
 
+  async function sendWhatsAppText(to, text) {
+    return sendWhatsAppPayload(to, {
+      type: 'text',
+      text: { body: String(text || '').slice(0, 4000) },
+    })
+  }
+
+  async function sendWhatsAppMenu(to, sender) {
+    let sent = true
+    let error = null
+    for (const item of menuMessages()) {
+      const result = await sendWhatsAppPayload(to, {
+        type: 'interactive',
+        interactive: item.interactive,
+      })
+      if (!result.ok) {
+        sent = false
+        error = result.error
+      }
+      try {
+        await saveWhatsAppMessage(pool, {
+          sender,
+          direction: 'out',
+          text: item.label,
+          sent: result.ok,
+        })
+      } catch (storeError) {
+        console.error('WhatsApp inbox could not store the menu', storeError?.message || storeError)
+      }
+    }
+    return { ok: sent, error }
+  }
+
   app.post('/api/channels/whatsapp', async (req, res) => {
     if (isWhatsAppStatusOnly(req.body)) return res.json({ handled: false, ignored: 'status' })
     const items = readWhatsAppTexts(req.body).slice(0, 5)
@@ -1897,22 +1930,52 @@ export function registerAiRoutes(app) {
         continue
       }
       const sender = item.from.replace(/[^\w.+-]/g, '').slice(0, 80) || 'whatsapp'
+      const chosen = phraseForChoice(item.choice)
+      const question = chosen || item.text
       try {
         await saveWhatsAppMessage(pool, {
           sender,
           direction: 'in',
-          text: item.text,
+          text: item.text || question,
           waMessageId: item.id,
         })
       } catch (error) {
         console.error('WhatsApp inbox could not store the incoming message', error?.message || error)
       }
-      const asked = await askAgent(item.text, `whatsapp:${sender}`, sender)
+      if (item.kind === 'location') {
+        const response = 'Location received. PBMP has no stored map coordinates to match it against.'
+        const sendResult = await sendWhatsAppText(item.from, response)
+        try {
+          await saveWhatsAppMessage(pool, {
+            sender,
+            direction: 'out',
+            text: response,
+            sent: sendResult.ok,
+          })
+        } catch (error) {
+          console.error('WhatsApp inbox could not store the reply', error?.message || error)
+        }
+        rememberWhatsAppMessage(item.id)
+        last = { handled: true, sent: Boolean(sendResult.ok), sendError: sendResult.error || null, response }
+        continue
+      }
+      if (!chosen && wantsMenu(question)) {
+        const menuResult = await sendWhatsAppMenu(item.from, sender)
+        rememberWhatsAppMessage(item.id)
+        last = {
+          handled: true,
+          sent: Boolean(menuResult.ok),
+          sendError: menuResult.error || null,
+          response: 'Menu buttons, list, and workbench link',
+        }
+        continue
+      }
+      const asked = await askAgent(question, `whatsapp:${sender}`, sender)
       if (asked.status !== 200) return res.status(asked.status).json(asked.body)
       const body = asked.body
       const response = String(body.response || '')
       const sendResult = response ? await sendWhatsAppText(item.from, response) : { ok: false, error: null }
-      const sent = Boolean(sendResult.ok)
+      let sent = Boolean(sendResult.ok)
       if (response) {
         try {
           await saveWhatsAppMessage(pool, {
@@ -1924,6 +1987,10 @@ export function registerAiRoutes(app) {
         } catch (error) {
           console.error('WhatsApp inbox could not store the reply', error?.message || error)
         }
+      }
+      if (body.intention === 'unsupported' || String(response).startsWith('PBMP can answer stored')) {
+        const menuResult = await sendWhatsAppMenu(item.from, sender)
+        sent = sent && Boolean(menuResult.ok)
       }
       rememberWhatsAppMessage(item.id)
       last = {

@@ -8,6 +8,8 @@ export function readWhatsAppTexts(body) {
     return [{
       from: String(body?.from || body?.user_id || 'whatsapp'),
       text: direct,
+      choice: String(body?.choice || ''),
+      kind: 'text',
       id: String(body?.id || ''),
     }]
   }
@@ -16,7 +18,16 @@ export function readWhatsAppTexts(body) {
     for (const change of entry?.changes || []) {
       for (const msg of change?.value?.messages || []) {
         const text = messageText(msg)
-        if (text) found.push({ from: String(msg.from || 'whatsapp'), text, id: String(msg.id || '') })
+        const choice = messageChoice(msg)
+        if (text || choice || msg?.type === 'location') {
+          found.push({
+            from: String(msg.from || 'whatsapp'),
+            text: text || (msg?.type === 'location' ? 'Shared location' : ''),
+            choice,
+            kind: String(msg?.type || 'text'),
+            id: String(msg.id || ''),
+          })
+        }
       }
     }
   }
@@ -29,6 +40,14 @@ function messageText(msg) {
     || msg?.button?.text
     || msg?.interactive?.button_reply?.title
     || msg?.interactive?.list_reply?.title
+    || '',
+  ).trim()
+}
+
+function messageChoice(msg) {
+  return String(
+    msg?.interactive?.button_reply?.id
+    || msg?.interactive?.list_reply?.id
     || '',
   ).trim()
 }
