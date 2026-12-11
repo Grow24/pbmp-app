@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { menuMessages, phraseForChoice, wantsMenu } from './whatsapp-interactive.js'
+import { followUpMessages, menuMessages, phraseForChoice, wantsMenu } from './whatsapp-interactive.js'
+import { projectChartPng } from './whatsapp-chart.js'
 import { readWhatsAppTexts } from './whatsapp-channel.js'
 
 test('menu words open the stored question menu', () => {
@@ -49,4 +50,57 @@ test('a button reply keeps the choice id', () => {
   })
   assert.equal(items[0].choice, 'penalty')
   assert.equal(items[0].text, 'Penalty')
+})
+
+test('a stored project choice maps to the matching stored question', () => {
+  assert.equal(phraseForChoice('project_risks:alpha'), 'show risks for project alpha')
+  assert.equal(phraseForChoice('rule:BL-1'), 'validate rule BL-1')
+  assert.equal(phraseForChoice('project_status:../etc'), '')
+})
+
+test('follow-ups use stored project, rule, and figure fields', () => {
+  const projects = followUpMessages('list_projects', JSON.stringify({
+    projects: [{ project_id: 'alpha', name: 'Project Alpha', status: 'active' }],
+  }), 'list projects')
+  assert.equal(projects[0].interactive.type, 'list')
+  assert.equal(projects[0].interactive.action.sections[0].rows[0].id, 'project_status:alpha')
+
+  const status = followUpMessages('evaluate_project_status', JSON.stringify({
+    status: 'Green',
+    actual_cost: 7240000,
+    budget: 10000000,
+  }), 'what is the status of project alpha')
+  assert.equal(status[0].image.budget, 10000000)
+  assert.equal(status[0].image.actual, 7240000)
+  assert.equal(status[1].interactive.type, 'button')
+  assert.deepEqual(status[1].interactive.action.buttons.map((button) => button.reply.title), ['Actuals', 'Risks', 'Benefits'])
+  assert.equal(status[2].carousel.cards.length, 3)
+  for (const button of status[1].interactive.action.buttons) {
+    assert.ok(button.reply.title.length <= 20)
+    assert.ok(phraseForChoice(button.reply.id))
+  }
+
+  const rules = followUpMessages('retrieve_bye_law', JSON.stringify({
+    rules: [
+      { rule_id: 'BL-1', kind: 'rights', title: 'Inspect the minute book' },
+      { rule_id: 'BL-2', kind: 'obligations', title: 'Keep the maintenance account current' },
+    ],
+  }), 'what are the bye-laws')
+  assert.equal(rules[0].interactive.action.sections[0].rows[0].id, 'rule:BL-1')
+  assert.ok(rules[0].interactive.action.sections[0].rows[1].title.length <= 24)
+
+  const risks = followUpMessages('get_project_risks', JSON.stringify({
+    project_id: 'alpha',
+    risks: [
+      { title: 'Vendor delay', severity: 'high', status: 'open' },
+      { title: 'Scope creep', severity: 'medium', status: 'open' },
+    ],
+  }), 'show risks for project alpha')
+  assert.equal(risks.some((item) => item.carousel?.cards.length === 2), true)
+})
+
+test('a stored budget chart is a PNG', () => {
+  const png = projectChartPng({ projectId: 'alpha', budget: 10000000, actual: 7240000, currency: 'INR' })
+  assert.equal(png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])), true)
+  assert.ok(png.length > 100)
 })

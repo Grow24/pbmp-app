@@ -31,7 +31,8 @@ import {
   verifyWhatsAppChallenge,
   whatsAppReady,
 } from './whatsapp-channel.js'
-import { menuMessages, phraseForChoice, wantsMenu } from './whatsapp-interactive.js'
+import { followUpMessages, menuMessages, phraseForChoice, wantsMenu } from './whatsapp-interactive.js'
+import { cardChartPng, chartUrl, projectChartPng, readChart, rememberChart } from './whatsapp-chart.js'
 
 function agentBySlug(slug) {
   const agents = catalogSnapshot().agents.filter((item) => item.isActive !== false)
@@ -1838,6 +1839,14 @@ export function registerAiRoutes(app) {
     }
   })
 
+  app.get('/api/channels/whatsapp/charts/:id', (req, res) => {
+    const png = readChart(req.params.id)
+    if (!png) return res.status(404).json({ error: 'Chart is not available' })
+    res.set('Content-Type', 'image/png')
+    res.set('Cache-Control', 'public, max-age=60')
+    res.send(png)
+  })
+
   app.get('/api/channels/whatsapp/status', async (_req, res) => {
     const ready = whatsAppReady()
     const graph = await checkWhatsAppGraph()
@@ -1891,6 +1900,111 @@ export function registerAiRoutes(app) {
       type: 'text',
       text: { body: String(text || '').slice(0, 4000) },
     })
+  }
+
+  async function uploadWhatsAppImage(png) {
+    const token = String(process.env.WHATSAPP_TOKEN || '').trim()
+    const phoneId = String(process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim()
+    if (!token || !phoneId || !png) {
+      return { ok: false, id: null, error: { code: null, type: 'config', message: 'missing_token_phone_or_image' } }
+    }
+    const form = new FormData()
+    form.set('messaging_product', 'whatsapp')
+    form.set('type', 'image/png')
+    form.set('file', new Blob([png], { type: 'image/png' }), 'chart.png')
+    const upstream = await fetch(`https://graph.facebook.com/v21.0/${phoneId}/media`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: form,
+    })
+    const body = await upstream.json().catch(() => ({}))
+    if (upstream.ok && body.id) return { ok: true, id: String(body.id), error: null }
+    const err = body?.error || {}
+    const error = {
+      code: err.code || upstream.status,
+      type: err.type || null,
+      message: String(err.message || upstream.statusText || 'Graph media upload failed').slice(0, 300),
+    }
+    console.error('WhatsApp media upload failed', { status: upstream.status, phoneNumberId: phoneId, error })
+    return { ok: false, id: null, error }
+  }
+
+  async function sendWhatsAppFollowUps(to, sender, body, question) {
+    const items = followUpMessages(body.intention, body.result, question)
+    let sent = true
+    let error = null
+    for (const item of items) {
+      let result = { ok: true, error: null }
+      if (item.image) {
+        const uploaded = await uploadWhatsAppImage(projectChartPng(item.image))
+        result = uploaded.ok
+          ? await sendWhatsAppPayload(to, {
+            type: 'image',
+            image: { id: uploaded.id, caption: item.image.caption },
+          })
+          : uploaded
+      } else if (item.carousel) {
+        const cards = (item.carousel.cards || []).slice(0, 10)
+        if (cards.length < 2) continue
+        const built = cards.map((card, index) => {
+          const png = cardChartPng(card.title, String(card.body || '').replace(/\n/g, ' '))
+          const payload = {
+            card_index: index,
+            type: 'cta_url',
+            header: { type: 'image', image: { link: chartUrl(rememberChart(png)) } },
+            body: { text: String(card.body || card.title || 'Stored record').slice(0, 160) },
+          }
+          if (card.url) {
+            payload.action = {
+              name: 'cta_url',
+              parameters: {
+                display_text: String(card.buttonTitle || 'Open PBMP').slice(0, 20),
+                url: card.url,
+              },
+            }
+          } else {
+            payload.action = {
+              buttons: [{
+                type: 'quick_reply',
+                quick_reply: {
+                  id: card.buttonId,
+                  title: String(card.buttonTitle || 'Open').slice(0, 20),
+                },
+              }],
+            }
+          }
+          return payload
+        })
+        result = await sendWhatsAppPayload(to, {
+          type: 'interactive',
+          interactive: {
+            type: 'carousel',
+            body: { text: String(item.carousel.body || 'Stored records.').slice(0, 1024) },
+            action: { cards: built },
+          },
+        })
+      } else if (item.interactive) {
+        result = await sendWhatsAppPayload(to, {
+          type: 'interactive',
+          interactive: item.interactive,
+        })
+      }
+      if (!result.ok) {
+        sent = false
+        error = result.error
+      }
+      try {
+        await saveWhatsAppMessage(pool, {
+          sender,
+          direction: 'out',
+          text: item.label,
+          sent: result.ok,
+        })
+      } catch (storeError) {
+        console.error('WhatsApp inbox could not store the follow-up', storeError?.message || storeError)
+      }
+    }
+    return { ok: sent, error }
   }
 
   async function sendWhatsAppMenu(to, sender) {
@@ -1991,6 +2105,9 @@ export function registerAiRoutes(app) {
       if (body.intention === 'unsupported' || String(response).startsWith('PBMP can answer stored')) {
         const menuResult = await sendWhatsAppMenu(item.from, sender)
         sent = sent && Boolean(menuResult.ok)
+      } else if (body.authorized) {
+        const follow = await sendWhatsAppFollowUps(item.from, sender, body, question)
+        sent = sent && Boolean(follow.ok)
       }
       rememberWhatsAppMessage(item.id)
       last = {

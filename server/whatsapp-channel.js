@@ -48,6 +48,7 @@ function messageChoice(msg) {
   return String(
     msg?.interactive?.button_reply?.id
     || msg?.interactive?.list_reply?.id
+    || msg?.button?.payload
     || '',
   ).trim()
 }

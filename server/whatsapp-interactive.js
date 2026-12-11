@@ -13,9 +13,374 @@ export const CHOICE_PHRASES = {
   obligations: 'what are the member obligations',
 }
 
+const PROJECT_SLUG = /^[A-Za-z0-9][A-Za-z0-9_-]{0,40}$/
+const RULE_ID = /^[A-Za-z]{1,4}-\d{1,6}$/
+const TICKET_ID = /^T-\d{1,8}$/i
+const UNIT_ID = /^[A-Za-z]-\d{1,6}$/
+const PRODUCT_ID = /^[A-Za-z0-9-]{1,32}$/
+const GEOGRAPHY = /^[A-Za-z]{2}$/
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
+
 export function phraseForChoice(choice) {
   const id = String(choice || '').trim()
-  return CHOICE_PHRASES[id] || ''
+  if (CHOICE_PHRASES[id]) return CHOICE_PHRASES[id]
+  const project = id.match(/^project_(status|actuals|risks|benefits|get):(.+)$/)
+  if (project && PROJECT_SLUG.test(project[2])) {
+    const slug = project[2]
+    if (project[1] === 'status') return `what is the status of project ${slug}`
+    if (project[1] === 'actuals') return `show actuals for project ${slug}`
+    if (project[1] === 'risks') return `show risks for project ${slug}`
+    if (project[1] === 'benefits') return `show benefits for project ${slug}`
+    return `show project ${slug}`
+  }
+  const rule = id.match(/^rule:(.+)$/)
+  if (rule && RULE_ID.test(rule[1])) return `validate rule ${rule[1].toUpperCase()}`
+  const ticket = id.match(/^ticket:(.+)$/)
+  if (ticket && TICKET_ID.test(ticket[1])) return `Show ticket ${ticket[1].toUpperCase()}`
+  const unit = id.match(/^(dues|penalty|payments):(.+)$/)
+  if (unit && UNIT_ID.test(unit[2])) {
+    const unitId = unit[2].toUpperCase()
+    if (unit[1] === 'dues') return `show dues for unit ${unitId}`
+    if (unit[1] === 'penalty') return `calculate the penalty for unit ${unitId}`
+    return `show payments for unit ${unitId}`
+  }
+  const sales = id.match(/^(sales_forecast|sales_actual):([^:]+):([^:]+):([^:]+):([^:]+)$/)
+  if (
+    sales
+    && PRODUCT_ID.test(sales[2])
+    && GEOGRAPHY.test(sales[3])
+    && ISO_DATE.test(sales[4])
+    && ISO_DATE.test(sales[5])
+  ) {
+    const kind = sales[1] === 'sales_forecast' ? 'sales forecast' : 'sales'
+    return `show ${kind} for product ${sales[2]} geography ${sales[3].toUpperCase()} from ${sales[4]} to ${sales[5]}`
+  }
+  return ''
+}
+
+function clip(text, max) {
+  const value = String(text || '').replace(/\s+/g, ' ').trim()
+  if (!value) return ''
+  if (value.length <= max) return value
+  return `${value.slice(0, Math.max(1, max - 1))}…`
+}
+
+function parseResult(result) {
+  if (result && typeof result === 'object') return result
+  try {
+    return JSON.parse(String(result || ''))
+  } catch {
+    return null
+  }
+}
+
+function projectIdFromQuestion(question) {
+  const match = String(question || '').match(/\bproject\s+([A-Za-z0-9][A-Za-z0-9_-]{0,40})/i)
+  return match && PROJECT_SLUG.test(match[1]) ? match[1] : ''
+}
+
+function safeProjectId(value) {
+  const id = String(value || '').trim()
+  return PROJECT_SLUG.test(id) ? id : ''
+}
+
+function buttonMessage(label, body, buttons) {
+  const ready = buttons
+    .filter((button) => button.id && button.title && phraseForChoice(button.id))
+    .slice(0, 3)
+    .map((button) => ({
+      type: 'reply',
+      reply: { id: button.id, title: clip(button.title, 20) },
+    }))
+  if (!ready.length) return null
+  return {
+    label,
+    interactive: {
+      type: 'button',
+      body: { text: body },
+      action: { buttons: ready },
+    },
+  }
+}
+
+function listMessage(label, body, button, sectionTitle, rows) {
+  const ready = rows
+    .filter((row) => row.id && row.title && phraseForChoice(row.id))
+    .slice(0, 10)
+    .map((row) => ({
+      id: row.id,
+      title: clip(row.title, 24),
+      description: clip(row.description || '', 72) || undefined,
+    }))
+  if (!ready.length) return null
+  return {
+    label,
+    interactive: {
+      type: 'list',
+      body: { text: body },
+      action: {
+        button: clip(button, 20),
+        sections: [{ title: clip(sectionTitle, 24), rows: ready }],
+      },
+    },
+  }
+}
+
+function projectButtons(projectId, current) {
+  const options = [
+    ['status', 'Status', `project_status:${projectId}`],
+    ['actuals', 'Actuals', `project_actuals:${projectId}`],
+    ['risks', 'Risks', `project_risks:${projectId}`],
+    ['benefits', 'Benefits', `project_benefits:${projectId}`],
+  ].filter(([kind]) => kind !== current)
+  return buttonMessage(
+    `Project ${projectId} buttons`,
+    'Stored project figures for this project.',
+    options.slice(0, 3).map(([, title, id]) => ({ id, title })),
+  )
+}
+
+function projectChart(projectId, data) {
+  const budget = Number(data?.budget)
+  const actual = Number(data?.actual_cost)
+  if (!projectId || !Number.isFinite(budget) || !Number.isFinite(actual)) return null
+  const currency = String(data?.currency || '').trim()
+  const caption = [
+    `Stored budget ${budget}`,
+    `actual cost ${actual}`,
+    currency,
+    data?.data_as_of ? `as of ${data.data_as_of}` : '',
+  ].filter(Boolean).join(', ')
+  return {
+    label: `Chart: stored budget and actual cost for project ${projectId}`,
+    image: { projectId, budget, actual, currency, caption: caption.slice(0, 1024) },
+  }
+}
+
+function projectCarousel(projectId) {
+  const cards = [
+    ['Actuals', 'Stored budget and actual cost.', `project_actuals:${projectId}`, 'Actuals'],
+    ['Risks', 'Stored project risks.', `project_risks:${projectId}`, 'Risks'],
+    ['Benefits', 'Stored project benefits.', `project_benefits:${projectId}`, 'Benefits'],
+  ]
+  return {
+    label: `Carousel: stored project ${projectId} actions`,
+    carousel: {
+      body: 'Stored project actions.',
+      cards: cards.map(([title, body, buttonId, buttonTitle]) => ({
+        title,
+        body,
+        buttonId,
+        buttonTitle,
+        url: '',
+      })),
+    },
+  }
+}
+
+function unitButtons(unitId, current) {
+  const id = String(unitId || '').trim().toUpperCase()
+  if (!UNIT_ID.test(id)) return null
+  const options = [
+    ['dues', 'Dues', `dues:${id}`],
+    ['penalty', 'Penalty', `penalty:${id}`],
+    ['payments', 'Payments', `payments:${id}`],
+  ].filter(([kind]) => kind !== current)
+  return buttonMessage(
+    `Unit ${id} buttons`,
+    `Stored figures for unit ${id}.`,
+    options.map(([, title, choice]) => ({ id: choice, title })),
+  )
+}
+
+function uniqueUnits(rows) {
+  const seen = []
+  for (const row of rows || []) {
+    const id = String(row?.unit_id || '').trim().toUpperCase()
+    if (UNIT_ID.test(id) && !seen.includes(id)) seen.push(id)
+  }
+  return seen
+}
+
+function salesButton(kind, rows) {
+  const first = rows?.[0]
+  const last = rows?.[rows.length - 1]
+  const product = String(first?.product_id || '').trim()
+  const geography = String(first?.geography || '').trim().toUpperCase()
+  const start = String(first?.period_start || '').trim()
+  const end = String(last?.period_end || '').trim()
+  if (!PRODUCT_ID.test(product) || !GEOGRAPHY.test(geography) || !ISO_DATE.test(start) || !ISO_DATE.test(end)) {
+    return null
+  }
+  const id = `${kind}:${product}:${geography}:${start}:${end}`
+  const title = kind === 'sales_forecast' ? 'Sales forecast' : 'Sales actuals'
+  return buttonMessage(title, 'Stored sales for the same product and dates.', [{ id, title }])
+}
+
+/** Follow-up controls built only from the stored tool result and the asked question. */
+export function followUpMessages(intention, result, question) {
+  const data = parseResult(result)
+  if (!data) return []
+  const asked = String(intention || '')
+  const messages = []
+
+  if (asked === 'list_projects') {
+    const projects = Array.isArray(data.projects) ? data.projects : []
+    const rows = projects.map((project) => {
+      const id = safeProjectId(project.project_id)
+      if (!id) return null
+      return {
+        id: `project_status:${id}`,
+        title: project.name || id,
+        description: project.status || id,
+      }
+    }).filter(Boolean)
+    const list = listMessage('Stored project list', 'Stored projects.', 'View projects', 'Projects', rows)
+    if (list) messages.push(list)
+    if (rows.length >= 2) {
+      messages.push({
+        label: 'Carousel: stored projects',
+        carousel: {
+          body: 'Stored projects.',
+          cards: rows.slice(0, 10).map((row) => ({
+            title: row.title,
+            body: row.description || row.title,
+            buttonId: '',
+            buttonTitle: 'Open PBMP',
+            url: 'https://pbmp.grow24.ai',
+          })),
+        },
+      })
+    }
+  }
+
+  if (asked === 'evaluate_project_status' || asked === 'get_project' || asked === 'get_project_actuals') {
+    const projectId = safeProjectId(data.project_id) || projectIdFromQuestion(question)
+    const chart = projectChart(projectId, data)
+    if (chart) messages.push(chart)
+    const current = asked === 'get_project_actuals' ? 'actuals' : asked === 'get_project' ? 'get' : 'status'
+    const buttons = projectButtons(projectId, current)
+    if (buttons) messages.push(buttons)
+    if (projectId && asked === 'evaluate_project_status') messages.push(projectCarousel(projectId))
+  }
+
+  if (asked === 'get_project_risks') {
+    const projectId = safeProjectId(data.project_id) || projectIdFromQuestion(question)
+    const risks = Array.isArray(data.risks) ? data.risks : []
+    const list = listMessage(
+      'Stored risk list',
+      'Stored project risks.',
+      'View risks',
+      'Risks',
+      risks.map((risk) => ({
+        id: `project_status:${projectId}`,
+        title: risk.title || 'Risk',
+        description: [risk.severity, risk.status].filter(Boolean).join(', '),
+      })),
+    )
+    if (list) messages.push(list)
+    if (projectId && risks.length >= 2) {
+      messages.push({
+        label: `Carousel: stored risks for project ${projectId}`,
+        carousel: {
+          body: 'Stored project risks.',
+          cards: risks.slice(0, 10).map((risk) => ({
+            title: risk.title || 'Risk',
+            body: [risk.title, [risk.severity, risk.status].filter(Boolean).join(', ')].filter(Boolean).join('\n'),
+            buttonId: `project_status:${projectId}`,
+            buttonTitle: 'Status',
+            url: '',
+          })),
+        },
+      })
+    }
+    const buttons = projectButtons(projectId, 'risks')
+    if (buttons) messages.push(buttons)
+  }
+
+  if (asked === 'get_project_benefits') {
+    const projectId = safeProjectId(data.project_id) || projectIdFromQuestion(question)
+    const buttons = projectButtons(projectId, 'benefits')
+    if (buttons) messages.push(buttons)
+  }
+
+  if (asked === 'retrieve_bye_law' || asked === 'retrieve_rights' || asked === 'retrieve_obligations') {
+    const rules = Array.isArray(data.rules) ? data.rules : []
+    const list = listMessage(
+      'Stored bye-law list',
+      'Stored bye-law rules.',
+      'View rules',
+      'Rules',
+      rules.map((rule) => {
+        const id = String(rule.rule_id || '').trim()
+        if (!RULE_ID.test(id)) return null
+        return { id: `rule:${id}`, title: rule.title || id, description: `${id} ${rule.kind || ''}`.trim() }
+      }).filter(Boolean),
+    )
+    if (list) messages.push(list)
+  }
+
+  if (asked === 'validate_rule') {
+    const buttons = buttonMessage('Bye-law buttons', 'Stored bye-law questions.', [
+      { id: 'rights', title: 'Rights' },
+      { id: 'obligations', title: 'Obligations' },
+      { id: 'bye_laws', title: 'Bye-laws' },
+    ])
+    if (buttons) messages.push(buttons)
+  }
+
+  if (asked === 'retrieve_ticket_status') {
+    const tickets = Array.isArray(data.tickets) ? data.tickets : []
+    if (tickets.length > 1) {
+      const list = listMessage(
+        'Stored ticket list',
+        'Stored tickets.',
+        'View tickets',
+        'Tickets',
+        tickets.map((ticket) => {
+          const id = String(ticket.ticket_id || '').trim()
+          if (!TICKET_ID.test(id)) return null
+          return { id: `ticket:${id}`, title: ticket.title || id, description: `${id} ${ticket.status || ''}`.trim() }
+        }).filter(Boolean),
+      )
+      if (list) messages.push(list)
+    }
+  }
+
+  if (asked === 'retrieve_dues' || asked === 'calculate_penalty' || asked === 'retrieve_payments') {
+    const rows = asked === 'retrieve_dues'
+      ? (Array.isArray(data) ? data : data.dues || [])
+      : asked === 'calculate_penalty'
+        ? (data.rows || [])
+        : (data.payments || [])
+    const units = uniqueUnits(rows)
+    if (units.length > 1) {
+      const kind = asked === 'calculate_penalty' ? 'penalty' : asked === 'retrieve_payments' ? 'payments' : 'dues'
+      const list = listMessage(
+        'Stored unit list',
+        'Stored units.',
+        'View units',
+        'Units',
+        units.map((id) => ({ id: `${kind}:${id}`, title: id, description: 'Stored unit' })),
+      )
+      if (list) messages.push(list)
+    } else if (units.length === 1) {
+      const current = asked === 'calculate_penalty' ? 'penalty' : asked === 'retrieve_payments' ? 'payments' : 'dues'
+      const buttons = unitButtons(units[0], current)
+      if (buttons) messages.push(buttons)
+    }
+  }
+
+  if (asked === 'retrieve_sales') {
+    const button = salesButton('sales_forecast', data.rows || [])
+    if (button) messages.push(button)
+  }
+  if (asked === 'retrieve_sales_forecast') {
+    const button = salesButton('sales_actual', data.rows || [])
+    if (button) messages.push(button)
+  }
+
+  return messages.filter(Boolean)
 }
 
 export function wantsMenu(text) {
