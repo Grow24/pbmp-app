@@ -10,7 +10,7 @@ import {
   wantsLocationRequest,
   wantsStoredLocation,
 } from './whatsapp-location.js'
-import { cardChartPng } from './whatsapp-chart.js'
+import { cardChartPng, figureChartPng } from './whatsapp-chart.js'
 import { choiceFromFlowReply, configuredFlowId, flowMessage, wantsFlow } from './whatsapp-flow.js'
 import { readFileSync } from 'node:fs'
 
@@ -159,6 +159,24 @@ test('a card image can be drawn for a long stored title', () => {
   assert.equal(png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])), true)
 })
 
+test('a stored ticket offers cancel and escalate from its own id', () => {
+  const replies = followUpMessages('retrieve_ticket_status', JSON.stringify({
+    tickets: [{ ticket_id: 'T-1001', title: 'Lift lobby light', status: 'open' }],
+  }), 'Show ticket T-1001')
+  assert.equal(replies[0].interactive.type, 'button')
+  assert.deepEqual(replies[0].interactive.action.buttons.map((button) => button.reply.id), [
+    'ticket_escalate:T-1001',
+    'ticket_cancel:T-1001',
+  ])
+  assert.equal(phraseForChoice('ticket_cancel:T-1001'), 'cancel ticket T-1001')
+  assert.equal(phraseForChoice('ticket_escalate:T-1001'), 'escalate ticket T-1001')
+  assert.equal(phraseForChoice('ticket_cancel:../etc'), '')
+  const cancelled = followUpMessages('cancel_ticket', JSON.stringify({
+    tickets: [{ ticket_id: 'T-1001', title: 'Lift lobby light', status: 'cancelled' }],
+  }), 'cancel ticket T-1001')
+  assert.deepEqual(cancelled[0].interactive.action.buttons.map((button) => button.reply.title), ['Status'])
+})
+
 test('a Flow is built only from a configured published id', () => {
   assert.equal(configuredFlowId({}), '')
   assert.equal(flowMessage(''), null)
@@ -202,6 +220,90 @@ test('a Flow reply keeps the selected stored question', () => {
   })
   assert.equal(items[0].choice, 'penalty')
   assert.equal(phraseForChoice(items[0].choice), 'calculate the penalty')
+})
+
+test('stored benefits, sales, and dues produce charts from their own figures', () => {
+  const benefits = followUpMessages('get_project_benefits', JSON.stringify({
+    project_id: 'alpha',
+    benefits: [{ title: 'Expected benefit', amount: 18.4, currency: 'INR_CR' }],
+  }), 'show benefits for project alpha')
+  assert.equal(benefits[0].image.bars[0].value, 18.4)
+  assert.equal(benefits[0].image.caption.includes('18.4'), true)
+  assert.equal(benefits.some((item) => item.interactive?.type === 'button'), true)
+
+  const sales = followUpMessages('retrieve_sales', JSON.stringify({
+    rows: [{
+      product_id: 'PBMP-CORE',
+      geography: 'IN',
+      period_start: '2026-01-01',
+      period_end: '2026-03-31',
+      currency: 'INR',
+      revenue: 4200000,
+    }],
+  }), 'show sales for product PBMP-CORE geography IN from 2026-01-01 to 2026-03-31')
+  assert.equal(sales[0].image.bars[0].value, 4200000)
+  assert.equal(sales[0].image.bars[0].label, '2026-01-01')
+  assert.equal(sales.some((item) => item.interactive?.type === 'button'), true)
+
+  const dues = followUpMessages('retrieve_dues', JSON.stringify([
+    { unit_id: 'A-101', period: '2026-10', amount: 2500, currency: 'INR', status: 'overdue' },
+  ]), 'show dues for unit A-101')
+  assert.equal(dues[0].image.bars[0].value, 2500)
+  assert.equal(dues.some((item) => item.interactive?.type === 'button'), true)
+
+  const penalty = followUpMessages('calculate_penalty', JSON.stringify({
+    rows: [{ unit_id: 'A-101', period: '2026-10', amount: 2500, penalty: 50, currency: 'INR' }],
+  }), 'calculate the penalty')
+  assert.equal(penalty[0].image.bars[0].value, 50)
+
+  const raised = followUpMessages('raise_ticket', JSON.stringify({
+    ticket_id: 'T-1002',
+    title: 'Lift lobby light',
+    status: 'open',
+  }), 'raise a ticket for the lift lobby light')
+  assert.deepEqual(raised[0].interactive.action.buttons.map((button) => button.reply.id), [
+    'ticket:T-1002',
+    'ticket_escalate:T-1002',
+    'ticket_cancel:T-1002',
+  ])
+  assert.equal(phraseForChoice('ticket:T-1002'), 'Show ticket T-1002')
+
+  const png = figureChartPng({ title: 'DUES', bars: [{ label: '2026-10', value: 2500 }], currency: 'INR' })
+  assert.equal(png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])), true)
+})
+
+test('an image without a caption is kept so PBMP can answer it', () => {
+  const items = readWhatsAppTexts({
+    entry: [{
+      changes: [{
+        value: {
+          messages: [{ from: '919800000000', id: 'wamid.img', type: 'image', image: { id: 'media-1' } }],
+        },
+      }],
+    }],
+  })
+  assert.equal(items[0].kind, 'image')
+  assert.equal(items[0].unsupported, true)
+  assert.equal(items[0].text, '')
+})
+
+test('an image caption is read as the question', () => {
+  const items = readWhatsAppTexts({
+    entry: [{
+      changes: [{
+        value: {
+          messages: [{
+            from: '919800000000',
+            id: 'wamid.cap',
+            type: 'image',
+            image: { id: 'media-1', caption: 'list projects' },
+          }],
+        },
+      }],
+    }],
+  })
+  assert.equal(items[0].text, 'list projects')
+  assert.equal(items[0].unsupported, undefined)
 })
 
 test('a stored budget chart is a PNG', () => {

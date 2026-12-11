@@ -14,7 +14,9 @@ def test_only_existing_project_tools_are_bound():
     assert bound_tool_names() == [
         "calculate_dues",
         "calculate_penalty",
+        "cancel_ticket",
         "create_ticket",
+        "escalate_ticket",
         "get_bye_law",
         "get_governance_rule",
         "get_payments",
@@ -26,6 +28,7 @@ def test_only_existing_project_tools_are_bound():
         "get_sales_forecast",
         "get_ticket_status",
         "list_projects",
+        "modify_ticket",
         "validate_rule",
     ]
     legal = specialist_for("retrieve_rights")
@@ -133,6 +136,61 @@ def test_society_reads_use_the_stored_tool_and_the_channel_society():
     assert calls[0][1]["unit_id"] == "A-101"
     assert "amount" not in calls[0][1]
     assert result["agent_id"] == "AGT.003"
+
+
+def test_ticket_changes_use_the_named_ticket_and_the_channel_society():
+    calls = []
+
+    async def fake_tool(name, arguments, user_id, society_id):
+        calls.append((name, arguments, society_id))
+        return '{"found":true,"changed":true,"source":"stored","tickets":[{"ticket_id":"T-1001","status":"escalated"}]}'
+
+    result = asyncio.run(run_agent(
+        "escalate ticket T 1001",
+        "user-1",
+        "local",
+        mode="deterministic",
+        call_tool=fake_tool,
+    ))
+    assert calls == [("escalate_ticket", {"society_id": "local", "ticket_id": "T-1001"}, "local")]
+    assert result["agent_id"] == "AGT.002"
+    assert result["authorized"] is True
+
+    calls.clear()
+    result = asyncio.run(run_agent(
+        "cancel ticket T-1001",
+        "user-1",
+        "local",
+        mode="deterministic",
+        call_tool=fake_tool,
+    ))
+    assert calls[0][0] == "cancel_ticket"
+    assert calls[0][1]["ticket_id"] == "T-1001"
+    assert calls[0][1]["society_id"] == "local"
+
+    calls.clear()
+    result = asyncio.run(run_agent(
+        "modify ticket T-1001 to Lift lobby light repaired",
+        "user-1",
+        "local",
+        mode="deterministic",
+        call_tool=fake_tool,
+    ))
+    assert calls[0][0] == "modify_ticket"
+    assert calls[0][1]["title"] == "Lift lobby light repaired"
+    assert calls[0][1]["ticket_id"] == "T-1001"
+    assert "society_id" in calls[0][1]
+
+    calls.clear()
+    denied = asyncio.run(run_agent(
+        "modify ticket T-1001",
+        "user-1",
+        "local",
+        mode="deterministic",
+        call_tool=fake_tool,
+    ))
+    assert calls == []
+    assert denied["authorized"] is False
 
 
 def test_a_ticket_without_a_subject_does_not_call_a_tool():

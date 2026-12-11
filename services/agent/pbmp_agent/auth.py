@@ -39,6 +39,10 @@ def authorize(user: UserContext, intention: StructuredIntention) -> AgentDefinit
         )
     if intention.intention == "raise_ticket" and not (intention.title or "").strip():
         raise AuthorizationError("Say what the ticket is for.")
+    if intention.intention in {"modify_ticket", "cancel_ticket", "escalate_ticket"} and not (intention.ticket_id or "").strip():
+        raise AuthorizationError("A ticket id is required, such as T-1001.")
+    if intention.intention == "modify_ticket" and not (intention.title or "").strip():
+        raise AuthorizationError("Say the new ticket title.")
     if intention.intention == "validate_rule" and not (intention.rule_id or "").strip():
         raise AuthorizationError("A stored rule id is required, such as BL-1.")
     return agent

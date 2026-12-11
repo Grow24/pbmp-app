@@ -6,8 +6,10 @@ import {
   STATIC_RESOURCES,
   charterText,
   calculateStoredPenalty,
+  cancelTicket,
   createTicket,
   ensureBusinessRecords,
+  escalateTicket,
   getProject,
   insertRequirement,
   listByeLaws,
@@ -15,6 +17,7 @@ import {
   listGovernanceRules,
   listPayments,
   listTickets,
+  modifyTicket,
   insertRisk,
   listBenefits,
   listProjects,
@@ -316,6 +319,49 @@ server.registerTool(
     annotations: READ,
   },
   async ({ society_id, ticket_id }) => run('get_ticket_status', { society_id, ticket_id }, async () => jsonText(await listTickets(society_id, ticket_id))),
+)
+
+server.registerTool(
+  'modify_ticket',
+  {
+    title: 'Modify ticket',
+    description: 'Change the title of one stored ticket in this society. The new title is the user words. Do not invent a ticket.',
+    inputSchema: {
+      society_id: z.string(),
+      ticket_id: z.string(),
+      title: z.string().describe('The new title the user stated'),
+    },
+    annotations: WRITE,
+  },
+  async ({ society_id, ticket_id, title }) => run('modify_ticket', { society_id, ticket_id, title }, async () => jsonText(await modifyTicket(society_id, ticket_id, title))),
+)
+
+server.registerTool(
+  'cancel_ticket',
+  {
+    title: 'Cancel ticket',
+    description: 'Mark one stored ticket in this society as cancelled. Do not invent a ticket.',
+    inputSchema: {
+      society_id: z.string(),
+      ticket_id: z.string(),
+    },
+    annotations: WRITE,
+  },
+  async ({ society_id, ticket_id }) => run('cancel_ticket', { society_id, ticket_id }, async () => jsonText(await cancelTicket(society_id, ticket_id))),
+)
+
+server.registerTool(
+  'escalate_ticket',
+  {
+    title: 'Escalate ticket',
+    description: 'Mark one stored ticket in this society as escalated. Do not invent a ticket.',
+    inputSchema: {
+      society_id: z.string(),
+      ticket_id: z.string(),
+    },
+    annotations: WRITE,
+  },
+  async ({ society_id, ticket_id }) => run('escalate_ticket', { society_id, ticket_id }, async () => jsonText(await escalateTicket(society_id, ticket_id))),
 )
 
 server.registerTool(

@@ -164,6 +164,10 @@ def build_graph(call_tool, checkpointer=None):
             arguments = {"society_id": society_id, "title": state.get("title"), "opened_by": state.get("user_id")}
         elif intention == "retrieve_ticket_status":
             arguments = {"society_id": society_id, "ticket_id": state.get("ticket_id")}
+        elif intention == "modify_ticket":
+            arguments = {"society_id": society_id, "ticket_id": state.get("ticket_id"), "title": state.get("title")}
+        elif intention in {"cancel_ticket", "escalate_ticket"}:
+            arguments = {"society_id": society_id, "ticket_id": state.get("ticket_id")}
         elif intention in {"retrieve_dues", "calculate_penalty", "retrieve_payments"}:
             arguments = {"society_id": society_id, "unit_id": state.get("unit_id")}
         elif intention == "retrieve_governance_rule":

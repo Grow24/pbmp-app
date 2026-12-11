@@ -21,14 +21,16 @@ export function readWhatsAppTexts(body) {
       for (const msg of change?.value?.messages || []) {
         const text = messageText(msg)
         const choice = messageChoice(msg)
-        if (text || choice || msg?.type === 'location') {
+        const kind = String(msg?.type || 'text')
+        if (text || choice || kind === 'location' || MEDIA_KINDS.has(kind)) {
           const row = {
             from: String(msg.from || 'whatsapp'),
-            text: text || (msg?.type === 'location' ? 'Shared location' : ''),
+            text: text || (kind === 'location' ? 'Shared location' : ''),
             choice,
-            kind: String(msg?.type || 'text'),
+            kind,
             id: String(msg.id || ''),
           }
+          if (MEDIA_KINDS.has(kind) && !text && !choice) row.unsupported = true
           if (msg?.type === 'location') {
             row.location = {
               latitude: msg.location?.latitude,
@@ -45,6 +47,8 @@ export function readWhatsAppTexts(body) {
   return found
 }
 
+const MEDIA_KINDS = new Set(['image', 'document', 'audio', 'video', 'sticker', 'contacts', 'unsupported'])
+
 function messageText(msg) {
   return String(
     msg?.text?.body
@@ -52,8 +56,15 @@ function messageText(msg) {
     || msg?.interactive?.button_reply?.title
     || msg?.interactive?.list_reply?.title
     || msg?.interactive?.nfm_reply?.body
+    || msg?.image?.caption
+    || msg?.document?.caption
+    || msg?.video?.caption
     || '',
   ).trim()
+}
+
+export function isUnsupportedWhatsAppKind(kind) {
+  return MEDIA_KINDS.has(String(kind || ''))
 }
 
 function messageChoice(msg) {

@@ -37,6 +37,11 @@ export function phraseForChoice(choice) {
   if (rule && RULE_ID.test(rule[1])) return `validate rule ${rule[1].toUpperCase()}`
   const ticket = id.match(/^ticket:(.+)$/)
   if (ticket && TICKET_ID.test(ticket[1])) return `Show ticket ${ticket[1].toUpperCase()}`
+  const ticketAction = id.match(/^ticket_(cancel|escalate):(.+)$/)
+  if (ticketAction && TICKET_ID.test(ticketAction[2])) {
+    const ticketId = ticketAction[2].toUpperCase()
+    return ticketAction[1] === 'cancel' ? `cancel ticket ${ticketId}` : `escalate ticket ${ticketId}`
+  }
   const unit = id.match(/^(dues|penalty|payments):(.+)$/)
   if (unit && UNIT_ID.test(unit[2])) {
     const unitId = unit[2].toUpperCase()
@@ -178,6 +183,22 @@ function projectCarousel(projectId) {
   }
 }
 
+function storedBars(rows, labelOf, valueOf) {
+  return (Array.isArray(rows) ? rows : [])
+    .map((row, index) => ({ label: String(labelOf(row, index) || '').trim(), value: Number(valueOf(row, index)) }))
+    .filter((bar) => bar.label && Number.isFinite(bar.value))
+    .slice(0, 6)
+}
+
+function figureChart(label, title, bars, currency, captionParts) {
+  if (!bars.length) return null
+  const caption = captionParts.filter(Boolean).join(', ').slice(0, 1024)
+  return {
+    label,
+    image: { title, bars, currency: String(currency || '').trim(), caption },
+  }
+}
+
 function unitButtons(unitId, current) {
   const id = String(unitId || '').trim().toUpperCase()
   if (!UNIT_ID.test(id)) return null
@@ -300,6 +321,16 @@ export function followUpMessages(intention, result, question) {
 
   if (asked === 'get_project_benefits') {
     const projectId = safeProjectId(data.project_id) || projectIdFromQuestion(question)
+    const benefits = Array.isArray(data.benefits) ? data.benefits : Array.isArray(data) ? data : []
+    const bars = storedBars(benefits, (row, index) => `B${index + 1}`, (row) => row.amount)
+    const chart = figureChart(
+      `Chart: stored benefits for project ${projectId || 'project'}`,
+      `BENEFITS ${projectId || ''}`.trim(),
+      bars,
+      benefits.find((row) => row?.currency)?.currency,
+      benefits.slice(0, 6).map((row) => `${row.title || 'Benefit'} ${row.amount} ${row.currency || ''}`.trim()),
+    )
+    if (chart) messages.push(chart)
     const buttons = projectButtons(projectId, 'benefits')
     if (buttons) messages.push(buttons)
   }
@@ -329,9 +360,21 @@ export function followUpMessages(intention, result, question) {
     if (buttons) messages.push(buttons)
   }
 
-  if (asked === 'retrieve_ticket_status') {
+  if (asked === 'raise_ticket') {
+    const id = String(data.ticket_id || '').trim().toUpperCase()
+    const status = String(data.status || '').trim().toLowerCase()
+    if (TICKET_ID.test(id)) {
+      const buttons = [{ id: `ticket:${id}`, title: 'Status' }]
+      if (status !== 'cancelled' && status !== 'escalated') buttons.push({ id: `ticket_escalate:${id}`, title: 'Escalate' })
+      if (status !== 'cancelled') buttons.push({ id: `ticket_cancel:${id}`, title: 'Cancel' })
+      const follow = buttonMessage(`Ticket ${id} buttons`, `Stored ticket ${id}.`, buttons)
+      if (follow) messages.push(follow)
+    }
+  }
+
+  if (asked === 'retrieve_ticket_status' || asked === 'modify_ticket' || asked === 'cancel_ticket' || asked === 'escalate_ticket') {
     const tickets = Array.isArray(data.tickets) ? data.tickets : []
-    if (tickets.length > 1) {
+    if (asked === 'retrieve_ticket_status' && tickets.length > 1) {
       const list = listMessage(
         'Stored ticket list',
         'Stored tickets.',
@@ -345,6 +388,19 @@ export function followUpMessages(intention, result, question) {
       )
       if (list) messages.push(list)
     }
+    if (tickets.length === 1) {
+      const ticket = tickets[0]
+      const id = String(ticket.ticket_id || '').trim().toUpperCase()
+      const status = String(ticket.status || '').trim().toLowerCase()
+      if (TICKET_ID.test(id)) {
+        const buttons = []
+        if (asked !== 'retrieve_ticket_status') buttons.push({ id: `ticket:${id}`, title: 'Status' })
+        if (status !== 'cancelled' && status !== 'escalated') buttons.push({ id: `ticket_escalate:${id}`, title: 'Escalate' })
+        if (status !== 'cancelled') buttons.push({ id: `ticket_cancel:${id}`, title: 'Cancel' })
+        const follow = buttonMessage(`Ticket ${id} buttons`, `Stored ticket ${id}.`, buttons)
+        if (follow) messages.push(follow)
+      }
+    }
   }
 
   if (asked === 'retrieve_dues' || asked === 'calculate_penalty' || asked === 'retrieve_payments') {
@@ -353,6 +409,21 @@ export function followUpMessages(intention, result, question) {
       : asked === 'calculate_penalty'
         ? (data.rows || [])
         : (data.payments || [])
+    const valueKey = asked === 'calculate_penalty' ? 'penalty' : 'amount'
+    const bars = storedBars(
+      rows,
+      (row) => String(row.period || row.paid_on || row.unit_id || '').trim(),
+      (row) => row[valueKey],
+    )
+    const chartTitle = asked === 'calculate_penalty' ? 'PENALTY' : asked === 'retrieve_payments' ? 'PAYMENTS' : 'DUES'
+    const chart = figureChart(
+      `Chart: stored ${chartTitle.toLowerCase()}`,
+      chartTitle,
+      bars,
+      rows.find((row) => row?.currency)?.currency,
+      rows.slice(0, 6).map((row) => `${row.unit_id || ''} ${row[valueKey]} ${row.currency || ''}`.trim()),
+    )
+    if (chart) messages.push(chart)
     const units = uniqueUnits(rows)
     if (units.length > 1) {
       const kind = asked === 'calculate_penalty' ? 'penalty' : asked === 'retrieve_payments' ? 'payments' : 'dues'
@@ -371,12 +442,18 @@ export function followUpMessages(intention, result, question) {
     }
   }
 
-  if (asked === 'retrieve_sales') {
-    const button = salesButton('sales_forecast', data.rows || [])
-    if (button) messages.push(button)
-  }
-  if (asked === 'retrieve_sales_forecast') {
-    const button = salesButton('sales_actual', data.rows || [])
+  if (asked === 'retrieve_sales' || asked === 'retrieve_sales_forecast') {
+    const rows = Array.isArray(data.rows) ? data.rows : Array.isArray(data) ? data : []
+    const bars = storedBars(rows, (row) => String(row.period_start || '').trim(), (row) => row.revenue)
+    const chart = figureChart(
+      asked === 'retrieve_sales_forecast' ? 'Chart: stored sales forecast' : 'Chart: stored sales actuals',
+      asked === 'retrieve_sales_forecast' ? 'SALES FORECAST' : 'SALES',
+      bars,
+      rows.find((row) => row?.currency)?.currency,
+      rows.slice(0, 6).map((row) => `${row.period_start || ''} revenue ${row.revenue} ${row.currency || ''}`.trim()),
+    )
+    if (chart) messages.push(chart)
+    const button = salesButton(asked === 'retrieve_sales' ? 'sales_forecast' : 'sales_actual', rows)
     if (button) messages.push(button)
   }
 

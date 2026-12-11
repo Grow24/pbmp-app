@@ -32,7 +32,7 @@ import {
   whatsAppReady,
 } from './whatsapp-channel.js'
 import { followUpMessages, menuMessages, phraseForChoice, wantsMenu } from './whatsapp-interactive.js'
-import { cardChartPng, chartUrl, projectChartPng, readChart, rememberChart } from './whatsapp-chart.js'
+import { cardChartPng, chartUrl, figureChartPng, projectChartPng, readChart, rememberChart } from './whatsapp-chart.js'
 import {
   loadWhatsAppLocation,
   locationMessage,
@@ -1946,7 +1946,9 @@ export function registerAiRoutes(app) {
     for (const item of items) {
       let result = { ok: true, error: null }
       if (item.image) {
-        const uploaded = await uploadWhatsAppImage(projectChartPng(item.image))
+        const uploaded = await uploadWhatsAppImage(
+          Array.isArray(item.image.bars) ? figureChartPng(item.image) : projectChartPng(item.image),
+        )
         result = uploaded.ok
           ? await sendWhatsAppPayload(to, {
             type: 'image',
@@ -2060,11 +2062,31 @@ export function registerAiRoutes(app) {
         await saveWhatsAppMessage(pool, {
           sender,
           direction: 'in',
-          text: item.text || question,
+          text: item.text || question || item.kind,
           waMessageId: item.id,
         })
       } catch (error) {
         console.error('WhatsApp inbox could not store the incoming message', error?.message || error)
+      }
+      if (item.unsupported) {
+        const response = 'PBMP reads a typed question. Send text, or choose a stored question.'
+        const sendResult = await sendWhatsAppText(item.from, response)
+        let sent = Boolean(sendResult.ok)
+        try {
+          await saveWhatsAppMessage(pool, {
+            sender,
+            direction: 'out',
+            text: response,
+            sent,
+          })
+        } catch (error) {
+          console.error('WhatsApp inbox could not store the reply', error?.message || error)
+        }
+        const menuResult = await sendWhatsAppMenu(item.from, sender)
+        sent = sent && Boolean(menuResult.ok)
+        rememberWhatsAppMessage(item.id)
+        last = { handled: true, sent, sendError: sendResult.error || menuResult.error || null, response }
+        continue
       }
       if (item.kind === 'location') {
         const pin = readSharedLocation(item.location)

@@ -289,18 +289,110 @@ export async function createTicket(society, title, openedBy) {
   return { society_id: id, ticket_id: ticketId, title: text, status: 'open', source: 'stored' }
 }
 
+export function normalizeTicketId(value) {
+  const raw = String(value || '').trim().toUpperCase()
+  const match = raw.match(/\bT[\s_-]*(\d{1,8})\b/)
+  if (!match) return ''
+  return `T-${match[1]}`
+}
+
+async function readTicket(society, ticketId) {
+  const id = societyId(society)
+  const selected = normalizeTicketId(ticketId)
+  if (!id || !selected) return { society_id: id, ticket_id: selected, row: null }
+  const [rows] = await pool.query(
+    'SELECT ticket_id, title, status, location, opened_by FROM pbmp_tickets WHERE society_id = ? AND ticket_id = ? LIMIT 1',
+    [id, selected],
+  )
+  return { society_id: id, ticket_id: selected, row: rows[0] || null }
+}
+
+function ticketResult(found, extra = {}) {
+  if (!found.row) {
+    return {
+      society_id: found.society_id,
+      ticket_id: found.ticket_id,
+      found: false,
+      changed: false,
+      source: 'stored',
+      tickets: [],
+      ...extra,
+    }
+  }
+  return {
+    society_id: found.society_id,
+    ticket_id: found.row.ticket_id,
+    found: true,
+    source: 'stored',
+    tickets: [found.row],
+    ...extra,
+  }
+}
+
 export async function listTickets(society, ticketId) {
   const id = societyId(society)
   const selected = String(ticketId || '').trim()
   const params = [id]
   let sql = 'SELECT ticket_id, title, status, location, opened_by FROM pbmp_tickets WHERE society_id = ?'
   if (selected) {
+    const normalized = normalizeTicketId(selected)
+    if (!normalized) return { society_id: id, source: 'stored', tickets: [] }
     sql += ' AND ticket_id = ?'
-    params.push(selected)
+    params.push(normalized)
   }
   sql += ' ORDER BY id'
   const [rows] = await pool.query(sql, params)
   return { society_id: id, source: 'stored', tickets: rows }
+}
+
+export async function modifyTicket(society, ticketId, title) {
+  const found = await readTicket(society, ticketId)
+  const text = String(title || '').trim().slice(0, 180)
+  if (!found.ticket_id) return ticketResult(found, { error: 'A ticket id is required.' })
+  if (!text) return ticketResult(found, { changed: false, error: 'A new ticket title is required.' })
+  if (!found.row) return ticketResult(found)
+  if (found.row.status === 'cancelled') {
+    return ticketResult(found, { changed: false, error: 'A cancelled ticket cannot be modified.' })
+  }
+  await pool.query(
+    'UPDATE pbmp_tickets SET title = ? WHERE society_id = ? AND ticket_id = ?',
+    [text, found.society_id, found.ticket_id],
+  )
+  const updated = await readTicket(found.society_id, found.ticket_id)
+  return ticketResult(updated, { changed: true })
+}
+
+export async function cancelTicket(society, ticketId) {
+  const found = await readTicket(society, ticketId)
+  if (!found.ticket_id) return ticketResult(found, { error: 'A ticket id is required.' })
+  if (!found.row) return ticketResult(found)
+  if (found.row.status === 'cancelled') {
+    return ticketResult(found, { changed: false, error: 'This ticket is already cancelled.' })
+  }
+  await pool.query(
+    "UPDATE pbmp_tickets SET status = 'cancelled' WHERE society_id = ? AND ticket_id = ?",
+    [found.society_id, found.ticket_id],
+  )
+  const updated = await readTicket(found.society_id, found.ticket_id)
+  return ticketResult(updated, { changed: true })
+}
+
+export async function escalateTicket(society, ticketId) {
+  const found = await readTicket(society, ticketId)
+  if (!found.ticket_id) return ticketResult(found, { error: 'A ticket id is required.' })
+  if (!found.row) return ticketResult(found)
+  if (found.row.status === 'cancelled') {
+    return ticketResult(found, { changed: false, error: 'A cancelled ticket cannot be escalated.' })
+  }
+  if (found.row.status === 'escalated') {
+    return ticketResult(found, { changed: false, error: 'This ticket is already escalated.' })
+  }
+  await pool.query(
+    "UPDATE pbmp_tickets SET status = 'escalated' WHERE society_id = ? AND ticket_id = ?",
+    [found.society_id, found.ticket_id],
+  )
+  const updated = await readTicket(found.society_id, found.ticket_id)
+  return ticketResult(updated, { changed: true })
 }
 
 export async function listDues(society, unitId) {

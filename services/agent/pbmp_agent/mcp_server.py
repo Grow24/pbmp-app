@@ -144,6 +144,42 @@ if "create_ticket" in bound_tool_names():
         )
 
 
+if "modify_ticket" in bound_tool_names():
+
+    @mcp.tool
+    async def modify_ticket(user_id: str, society_id: str, ticket_id: str, title: str) -> str:
+        """Change the title of one stored ticket. The title is the user's words."""
+        _guard(user_id, society_id)
+        return await call_pbmp_tool(
+            "modify_ticket",
+            {"society_id": society_id.strip(), "ticket_id": ticket_id.strip(), "title": title.strip()},
+        )
+
+
+if "cancel_ticket" in bound_tool_names():
+
+    @mcp.tool
+    async def cancel_ticket(user_id: str, society_id: str, ticket_id: str) -> str:
+        """Mark one stored ticket as cancelled. Do not invent a ticket."""
+        _guard(user_id, society_id)
+        return await call_pbmp_tool(
+            "cancel_ticket",
+            {"society_id": society_id.strip(), "ticket_id": ticket_id.strip()},
+        )
+
+
+if "escalate_ticket" in bound_tool_names():
+
+    @mcp.tool
+    async def escalate_ticket(user_id: str, society_id: str, ticket_id: str) -> str:
+        """Mark one stored ticket as escalated. Do not invent a ticket."""
+        _guard(user_id, society_id)
+        return await call_pbmp_tool(
+            "escalate_ticket",
+            {"society_id": society_id.strip(), "ticket_id": ticket_id.strip()},
+        )
+
+
 if "get_ticket_status" in bound_tool_names():
 
     @mcp.tool

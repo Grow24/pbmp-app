@@ -7,11 +7,11 @@ import re
 from pbmp_agent.intention import IntentionProposal
 
 INTERPRET_INSTRUCTIONS = """Convert the user message into one JSON object for PBMP.
-Allowed intention values are only "list_projects", "get_project", "get_project_actuals", "get_project_risks", "get_project_benefits", "evaluate_project_status", "retrieve_rights", "retrieve_obligations", "retrieve_bye_law", "validate_rule", "raise_ticket", "retrieve_ticket_status", "retrieve_dues", "calculate_penalty", "retrieve_payments", "retrieve_sales", "retrieve_sales_forecast", and "retrieve_governance_rule".
+Allowed intention values are only "list_projects", "get_project", "get_project_actuals", "get_project_risks", "get_project_benefits", "evaluate_project_status", "retrieve_rights", "retrieve_obligations", "retrieve_bye_law", "validate_rule", "raise_ticket", "retrieve_ticket_status", "modify_ticket", "cancel_ticket", "escalate_ticket", "retrieve_dues", "calculate_penalty", "retrieve_payments", "retrieve_sales", "retrieve_sales_forecast", and "retrieve_governance_rule".
 Use evaluate_project_status when the user asks for a project's status. Do not send budget or actual cost.
 Use retrieve_sales for stored sales actuals and retrieve_sales_forecast for a stored forecast. Copy product_id, geography, start_date, and end_date only from the user's words.
 Use retrieve_bye_law for bye-laws, retrieve_rights for member rights, retrieve_obligations for member obligations, and validate_rule only when the user names a rule id.
-Use raise_ticket when the user asks to open a ticket, and put their words in title. Use retrieve_ticket_status for an existing ticket.
+Use raise_ticket when the user asks to open a ticket, and put their words in title. Use retrieve_ticket_status for an existing ticket. Use modify_ticket when the user asks to change or rename a ticket, and put the new title in title. Use cancel_ticket when the user asks to cancel a ticket. Use escalate_ticket when the user asks to escalate a ticket. Copy ticket_id only from the user's words.
 Use retrieve_dues, calculate_penalty, and retrieve_payments for stored society money questions. Use retrieve_governance_rule for quorum or governance.
 Fields: intention, project_id, product_id, geography, start_date, end_date, title, ticket_id, unit_id, rule_id, topic, limit, offset.
 Do not invent a project id, product id, geography, date, ticket id, unit id, rule id, or amount. Leave a field null when the user did not say it.
@@ -161,14 +161,23 @@ def _interpret_for_tests(message: str) -> IntentionProposal:
     if "governance" in text or "quorum" in text:
         return IntentionProposal(intention="retrieve_governance_rule", topic="quorum" if "quorum" in text else None)
     if "ticket" in text:
+        ticket = re.search(r"\bt[\s_-]*(\d{1,8})\b", text)
+        ticket_id = f"T-{ticket.group(1)}" if ticket else None
+        if "cancel" in text:
+            return IntentionProposal(intention="cancel_ticket", ticket_id=ticket_id)
+        if "escalat" in text:
+            return IntentionProposal(intention="escalate_ticket", ticket_id=ticket_id)
+        if any(word in text for word in ("modify", "rename", "update")):
+            named = re.search(r"\b(?:to|as)\s+(.+)$", message.strip(), re.IGNORECASE)
+            return IntentionProposal(
+                intention="modify_ticket",
+                ticket_id=ticket_id,
+                title=named.group(1).strip()[:180] if named else None,
+            )
         if any(word in text for word in ("raise", "open", "create", "new")):
             title = re.search(r"\bfor\s+(.+)$", message.strip(), re.IGNORECASE)
             return IntentionProposal(intention="raise_ticket", title=title.group(1).strip()[:180] if title else None)
-        ticket = re.search(r"\b(t-\d+)\b", text)
-        return IntentionProposal(
-            intention="retrieve_ticket_status",
-            ticket_id=ticket.group(1).upper() if ticket else None,
-        )
+        return IntentionProposal(intention="retrieve_ticket_status", ticket_id=ticket_id)
     return IntentionProposal(intention="unsupported")
 
 

@@ -164,6 +164,33 @@ export function projectChartPng({ projectId, budget, actual, currency }) {
   return encodePng(width, height, rgba)
 }
 
+export function figureChartPng({ title, bars, currency }) {
+  const width = 640
+  const height = 360
+  const rgba = canvas(width, height, [246, 247, 244])
+  const ready = (Array.isArray(bars) ? bars : [])
+    .map((bar) => ({ label: String(bar?.label || '').slice(0, 12), value: Number(bar?.value) }))
+    .filter((bar) => bar.label && Number.isFinite(bar.value))
+    .slice(0, 6)
+  const peak = Math.max(...ready.map((bar) => Math.abs(bar.value)), 1)
+  const base = 280
+  const maxBar = 170
+  const slot = ready.length ? Math.floor(560 / ready.length) : 560
+  const barWidth = Math.max(28, Math.min(90, slot - 24))
+  const ink = [32, 36, 40]
+  const colors = [[46, 92, 138], [176, 84, 52], [46, 120, 92], [120, 84, 140], [160, 120, 48], [70, 100, 120]]
+  drawText(rgba, width, height, String(title || 'STORED').slice(0, 28), 24, 18, 3, ink)
+  ready.forEach((bar, index) => {
+    const barHeight = Math.max(4, Math.round((Math.abs(bar.value) / peak) * maxBar))
+    const x = 40 + index * slot + Math.floor((slot - barWidth) / 2)
+    fillRect(rgba, width, height, x, base - barHeight, barWidth, barHeight, colors[index % colors.length])
+    drawText(rgba, width, height, figure(bar.value).slice(0, 10), x, Math.max(48, base - barHeight - 22), 2, ink)
+    drawText(rgba, width, height, bar.label, x, 292, 2, ink)
+  })
+  if (currency) drawText(rgba, width, height, String(currency).slice(0, 12), 24, 330, 2, ink)
+  return encodePng(width, height, rgba)
+}
+
 function wrapLabel(text, width) {
   const words = String(text || '').toUpperCase().split(/\s+/).filter(Boolean)
   const lines = []
