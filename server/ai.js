@@ -42,6 +42,7 @@ import {
   wantsLocationRequest,
   wantsStoredLocation,
 } from './whatsapp-location.js'
+import { configuredFlowId, flowMessage, wantsFlow } from './whatsapp-flow.js'
 
 function agentBySlug(slug) {
   const agents = catalogSnapshot().agents.filter((item) => item.isActive !== false)
@@ -2157,6 +2158,48 @@ export function registerAiRoutes(app) {
           })
         } catch (error) {
           console.error('WhatsApp inbox could not store the location request', error?.message || error)
+        }
+        rememberWhatsAppMessage(item.id)
+        last = { handled: true, sent, sendError, response }
+        continue
+      }
+      if (!chosen && wantsFlow(question)) {
+        const flow = flowMessage(configuredFlowId())
+        let sent = false
+        let sendError = null
+        let response = 'A published WhatsApp Flow is not set.'
+        if (flow) {
+          const flowResult = await sendWhatsAppPayload(item.from, {
+            type: 'interactive',
+            interactive: flow.interactive,
+          })
+          sent = Boolean(flowResult.ok)
+          sendError = flowResult.error || null
+          response = flow.label
+          try {
+            await saveWhatsAppMessage(pool, {
+              sender,
+              direction: 'out',
+              text: flow.label,
+              sent: flowResult.ok,
+            })
+          } catch (error) {
+            console.error('WhatsApp inbox could not store the form', error?.message || error)
+          }
+        } else {
+          const sendResult = await sendWhatsAppText(item.from, response)
+          sent = Boolean(sendResult.ok)
+          sendError = sendResult.error || null
+          try {
+            await saveWhatsAppMessage(pool, {
+              sender,
+              direction: 'out',
+              text: response,
+              sent: sendResult.ok,
+            })
+          } catch (error) {
+            console.error('WhatsApp inbox could not store the reply', error?.message || error)
+          }
         }
         rememberWhatsAppMessage(item.id)
         last = { handled: true, sent, sendError, response }

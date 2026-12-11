@@ -1,3 +1,5 @@
+import { choiceFromFlowReply } from './whatsapp-flow.js'
+
 const seenMessages = new Map()
 const SEEN_LIMIT = 500
 const SEEN_MS = 10 * 60 * 1000
@@ -49,15 +51,18 @@ function messageText(msg) {
     || msg?.button?.text
     || msg?.interactive?.button_reply?.title
     || msg?.interactive?.list_reply?.title
+    || msg?.interactive?.nfm_reply?.body
     || '',
   ).trim()
 }
 
 function messageChoice(msg) {
+  const flowChoice = choiceFromFlowReply(msg?.interactive?.nfm_reply?.response_json)
   return String(
     msg?.interactive?.button_reply?.id
     || msg?.interactive?.list_reply?.id
     || msg?.button?.payload
+    || flowChoice
     || '',
   ).trim()
 }

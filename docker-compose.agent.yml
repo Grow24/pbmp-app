@@ -122,6 +122,7 @@ services:
       WHATSAPP_TOKEN: ${WHATSAPP_TOKEN:-}
       WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
       WHATSAPP_INBOX_KEY: ${WHATSAPP_INBOX_KEY:-}
+      WHATSAPP_FLOW_ID: ${WHATSAPP_FLOW_ID:-}
     extra_hosts:
       - "host.containers.internal:host-gateway"
     expose:

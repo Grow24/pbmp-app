@@ -1,0 +1,44 @@
+{
+  "version": "7.3",
+  "screens": [
+    {
+      "id": "QUESTION",
+      "title": "PBMP question",
+      "terminal": true,
+      "success": true,
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          {
+            "type": "RadioButtonsGroup",
+            "name": "choice",
+            "label": "Stored question",
+            "required": true,
+            "data-source": [
+              { "id": "list_projects", "title": "List projects" },
+              { "id": "bye_laws", "title": "Bye-laws" },
+              { "id": "penalty", "title": "Penalty" },
+              { "id": "status_alpha", "title": "Project status" },
+              { "id": "ticket_t1001", "title": "Ticket T-1001" },
+              { "id": "sales_core", "title": "Sales actuals" },
+              { "id": "quorum", "title": "Quorum" },
+              { "id": "dues_a101", "title": "Dues A-101" },
+              { "id": "rights", "title": "Member rights" },
+              { "id": "obligations", "title": "Obligations" }
+            ]
+          },
+          {
+            "type": "Footer",
+            "label": "Ask PBMP",
+            "on-click-action": {
+              "name": "complete",
+              "payload": {
+                "choice": "${form.choice}"
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

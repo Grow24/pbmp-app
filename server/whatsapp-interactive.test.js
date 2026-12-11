@@ -11,6 +11,8 @@ import {
   wantsStoredLocation,
 } from './whatsapp-location.js'
 import { cardChartPng } from './whatsapp-chart.js'
+import { choiceFromFlowReply, configuredFlowId, flowMessage, wantsFlow } from './whatsapp-flow.js'
+import { readFileSync } from 'node:fs'
 
 test('menu words open the stored question menu', () => {
   assert.equal(wantsMenu('Hello'), true)
@@ -155,6 +157,51 @@ test('a location message keeps the shared coordinates', () => {
 test('a card image can be drawn for a long stored title', () => {
   const png = cardChartPng('Steering pack not approved', 'medium, open')
   assert.equal(png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])), true)
+})
+
+test('a Flow is built only from a configured published id', () => {
+  assert.equal(configuredFlowId({}), '')
+  assert.equal(flowMessage(''), null)
+  assert.equal(wantsFlow('form'), true)
+  assert.equal(wantsFlow('list projects'), false)
+  const flow = flowMessage('1234567890')
+  assert.equal(flow.interactive.type, 'flow')
+  assert.equal(flow.interactive.action.parameters.flow_id, '1234567890')
+  assert.equal(flow.interactive.action.parameters.flow_message_version, '3')
+  assert.ok(flow.interactive.action.parameters.flow_cta.length <= 20)
+  assert.equal(choiceFromFlowReply('{"choice":"bye_laws","flow_token":"pbmp-stored-question"}'), 'bye_laws')
+  assert.equal(choiceFromFlowReply('not-json'), '')
+  const definition = JSON.parse(readFileSync(new URL('./whatsapp-flow.json', import.meta.url), 'utf8'))
+  assert.equal(definition.screens[0].id, 'QUESTION')
+  for (const option of definition.screens[0].layout.children[0]['data-source']) {
+    assert.ok(phraseForChoice(option.id))
+  }
+})
+
+test('a Flow reply keeps the selected stored question', () => {
+  const items = readWhatsAppTexts({
+    entry: [{
+      changes: [{
+        value: {
+          messages: [{
+            from: '919800000000',
+            id: 'wamid.flow',
+            type: 'interactive',
+            interactive: {
+              type: 'nfm_reply',
+              nfm_reply: {
+                name: 'flow',
+                body: 'Sent',
+                response_json: '{"choice":"penalty","flow_token":"pbmp-stored-question"}',
+              },
+            },
+          }],
+        },
+      }],
+    }],
+  })
+  assert.equal(items[0].choice, 'penalty')
+  assert.equal(phraseForChoice(items[0].choice), 'calculate the penalty')
 })
 
 test('a stored budget chart is a PNG', () => {
