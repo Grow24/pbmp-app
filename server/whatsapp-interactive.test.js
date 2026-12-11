@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { followUpMessages, menuMessages, phraseForChoice, wantsMenu } from './whatsapp-interactive.js'
-import { projectChartPng } from './whatsapp-chart.js'
+import { chartUrl, projectChartPng } from './whatsapp-chart.js'
 import { readWhatsAppTexts } from './whatsapp-channel.js'
 
 test('menu words open the stored question menu', () => {
@@ -97,6 +97,13 @@ test('follow-ups use stored project, rule, and figure fields', () => {
     ],
   }), 'show risks for project alpha')
   assert.equal(risks.some((item) => item.carousel?.cards.length === 2), true)
+})
+
+test('carousel images use the host that serves the chart route', () => {
+  assert.equal(
+    chartUrl('chart-id'),
+    'https://www.pbmp.grow24.ai/api/channels/whatsapp/charts/chart-id',
+  )
 })
 
 test('a stored budget chart is a PNG', () => {

@@ -200,5 +200,5 @@ export function readChart(id) {
 }
 
 export function chartUrl(id) {
-  return `https://pbmp.grow24.ai/api/channels/whatsapp/charts/${id}`
+  return `https://www.pbmp.grow24.ai/api/channels/whatsapp/charts/${id}`
 }
