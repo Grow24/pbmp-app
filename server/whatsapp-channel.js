@@ -20,13 +20,22 @@ export function readWhatsAppTexts(body) {
         const text = messageText(msg)
         const choice = messageChoice(msg)
         if (text || choice || msg?.type === 'location') {
-          found.push({
+          const row = {
             from: String(msg.from || 'whatsapp'),
             text: text || (msg?.type === 'location' ? 'Shared location' : ''),
             choice,
             kind: String(msg?.type || 'text'),
             id: String(msg.id || ''),
-          })
+          }
+          if (msg?.type === 'location') {
+            row.location = {
+              latitude: msg.location?.latitude,
+              longitude: msg.location?.longitude,
+              name: msg.location?.name || '',
+              address: msg.location?.address || '',
+            }
+          }
+          found.push(row)
         }
       }
     }

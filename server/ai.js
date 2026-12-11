@@ -33,6 +33,15 @@ import {
 } from './whatsapp-channel.js'
 import { followUpMessages, menuMessages, phraseForChoice, wantsMenu } from './whatsapp-interactive.js'
 import { cardChartPng, chartUrl, projectChartPng, readChart, rememberChart } from './whatsapp-chart.js'
+import {
+  loadWhatsAppLocation,
+  locationMessage,
+  locationRequestMessage,
+  readSharedLocation,
+  saveWhatsAppLocation,
+  wantsLocationRequest,
+  wantsStoredLocation,
+} from './whatsapp-location.js'
 
 function agentBySlug(slug) {
   const agents = catalogSnapshot().agents.filter((item) => item.isActive !== false)
@@ -2057,20 +2066,100 @@ export function registerAiRoutes(app) {
         console.error('WhatsApp inbox could not store the incoming message', error?.message || error)
       }
       if (item.kind === 'location') {
-        const response = 'Location received. PBMP has no stored map coordinates to match it against.'
-        const sendResult = await sendWhatsAppText(item.from, response)
+        const pin = readSharedLocation(item.location)
+        let sent = false
+        let sendError = null
+        let response = 'The shared location had no usable coordinates.'
+        if (pin) {
+          try {
+            await saveWhatsAppLocation(pool, sender, pin)
+          } catch (error) {
+            console.error('WhatsApp location could not be stored', error?.message || error)
+          }
+          const pinResult = await sendWhatsAppPayload(item.from, locationMessage(pin))
+          response = 'Location pin sent from the coordinates you shared.'
+          const textResult = await sendWhatsAppText(item.from, response)
+          sent = Boolean(pinResult.ok) && Boolean(textResult.ok)
+          sendError = pinResult.error || textResult.error || null
+          try {
+            await saveWhatsAppMessage(pool, {
+              sender,
+              direction: 'out',
+              text: `Location pin: ${pin.latitude}, ${pin.longitude}`,
+              sent: pinResult.ok,
+            })
+          } catch (error) {
+            console.error('WhatsApp inbox could not store the location pin', error?.message || error)
+          }
+        } else {
+          const sendResult = await sendWhatsAppText(item.from, response)
+          sent = Boolean(sendResult.ok)
+          sendError = sendResult.error || null
+        }
         try {
           await saveWhatsAppMessage(pool, {
             sender,
             direction: 'out',
             text: response,
-            sent: sendResult.ok,
+            sent,
           })
         } catch (error) {
           console.error('WhatsApp inbox could not store the reply', error?.message || error)
         }
         rememberWhatsAppMessage(item.id)
-        last = { handled: true, sent: Boolean(sendResult.ok), sendError: sendResult.error || null, response }
+        last = { handled: true, sent, sendError, response }
+        continue
+      }
+      if ((!item.choice && wantsStoredLocation(question)) || item.choice === 'share_location' || (!item.choice && wantsLocationRequest(item.choice, question))) {
+        let sent = true
+        let sendError = null
+        let response = 'Location request'
+        if (!item.choice && wantsStoredLocation(question)) {
+          let saved = null
+          try {
+            saved = await loadWhatsAppLocation(pool, sender)
+          } catch (error) {
+            console.error('WhatsApp location could not be read', error?.message || error)
+          }
+          if (saved) {
+            const pinResult = await sendWhatsAppPayload(item.from, locationMessage(saved))
+            sent = Boolean(pinResult.ok)
+            sendError = pinResult.error || null
+            response = 'Stored location pin'
+            try {
+              await saveWhatsAppMessage(pool, {
+                sender,
+                direction: 'out',
+                text: `Location pin: ${saved.latitude}, ${saved.longitude}`,
+                sent: pinResult.ok,
+              })
+            } catch (error) {
+              console.error('WhatsApp inbox could not store the location pin', error?.message || error)
+            }
+            rememberWhatsAppMessage(item.id)
+            last = { handled: true, sent, sendError, response }
+            continue
+          }
+        }
+        const request = locationRequestMessage()
+        const requestResult = await sendWhatsAppPayload(item.from, {
+          type: 'interactive',
+          interactive: request.interactive,
+        })
+        sent = Boolean(requestResult.ok)
+        sendError = requestResult.error || null
+        try {
+          await saveWhatsAppMessage(pool, {
+            sender,
+            direction: 'out',
+            text: request.label,
+            sent: requestResult.ok,
+          })
+        } catch (error) {
+          console.error('WhatsApp inbox could not store the location request', error?.message || error)
+        }
+        rememberWhatsAppMessage(item.id)
+        last = { handled: true, sent, sendError, response }
         continue
       }
       if (!chosen && wantsMenu(question)) {

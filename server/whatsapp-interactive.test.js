@@ -3,6 +3,14 @@ import test from 'node:test'
 import { followUpMessages, menuMessages, phraseForChoice, wantsMenu } from './whatsapp-interactive.js'
 import { chartUrl, projectChartPng } from './whatsapp-chart.js'
 import { readWhatsAppTexts } from './whatsapp-channel.js'
+import {
+  locationMessage,
+  locationRequestMessage,
+  readSharedLocation,
+  wantsLocationRequest,
+  wantsStoredLocation,
+} from './whatsapp-location.js'
+import { cardChartPng } from './whatsapp-chart.js'
 
 test('menu words open the stored question menu', () => {
   assert.equal(wantsMenu('Hello'), true)
@@ -26,7 +34,7 @@ test('menu payloads stay within WhatsApp button and list limits', () => {
   assert.ok(list.interactive.action.sections[0].rows.length <= 10)
   for (const row of list.interactive.action.sections[0].rows) {
     assert.ok(row.title.length <= 24)
-    assert.ok(phraseForChoice(row.id))
+    assert.ok(row.id === 'share_location' || phraseForChoice(row.id))
   }
   assert.equal(link.interactive.type, 'cta_url')
   assert.equal(link.interactive.action.parameters.url, 'https://pbmp.grow24.ai')
@@ -104,6 +112,49 @@ test('carousel images use the host that serves the chart route', () => {
     chartUrl('chart-id'),
     'https://www.pbmp.grow24.ai/api/channels/whatsapp/charts/chart-id',
   )
+})
+
+test('a shared location keeps only usable coordinates', () => {
+  assert.deepEqual(
+    readSharedLocation({ latitude: '28.4595', longitude: '77.0266', name: 'Desk', address: 'Shared address' }),
+    { latitude: 28.4595, longitude: 77.0266, name: 'Desk', address: 'Shared address' },
+  )
+  assert.equal(readSharedLocation({ latitude: 120, longitude: 77 }), null)
+  assert.equal(readSharedLocation({}), null)
+  const pin = locationMessage({ latitude: 28.4595, longitude: 77.0266, name: '', address: '' })
+  assert.equal(pin.type, 'location')
+  assert.equal(pin.location.latitude, 28.4595)
+  assert.equal(pin.location.name, 'Shared location')
+  assert.equal(pin.location.address, undefined)
+  assert.equal(locationRequestMessage().interactive.type, 'location_request_message')
+  assert.equal(wantsLocationRequest('share_location', ''), true)
+  assert.equal(wantsStoredLocation('show my location'), true)
+})
+
+test('a location message keeps the shared coordinates', () => {
+  const items = readWhatsAppTexts({
+    entry: [{
+      changes: [{
+        value: {
+          messages: [{
+            from: '919800000000',
+            id: 'wamid.loc',
+            type: 'location',
+            location: { latitude: 28.4595, longitude: 77.0266, name: 'Desk' },
+          }],
+        },
+      }],
+    }],
+  })
+  assert.equal(items[0].kind, 'location')
+  assert.equal(items[0].location.latitude, 28.4595)
+  assert.equal(items[0].location.longitude, 77.0266)
+  assert.equal(items[0].text, 'Shared location')
+})
+
+test('a card image can be drawn for a long stored title', () => {
+  const png = cardChartPng('Steering pack not approved', 'medium, open')
+  assert.equal(png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])), true)
 })
 
 test('a stored budget chart is a PNG', () => {

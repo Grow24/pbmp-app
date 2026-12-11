@@ -164,13 +164,32 @@ export function projectChartPng({ projectId, budget, actual, currency }) {
   return encodePng(width, height, rgba)
 }
 
+function wrapLabel(text, width) {
+  const words = String(text || '').toUpperCase().split(/\s+/).filter(Boolean)
+  const lines = []
+  let current = ''
+  for (const word of words) {
+    const next = current ? `${current} ${word}` : word
+    if (next.length <= width) current = next
+    else {
+      if (current) lines.push(current)
+      current = word.slice(0, width)
+    }
+  }
+  if (current) lines.push(current)
+  return lines.slice(0, 2)
+}
+
 export function cardChartPng(title, detail) {
   const width = 480
   const height = 280
   const rgba = canvas(width, height, [246, 247, 244])
   fillRect(rgba, width, height, 0, 0, width, 16, [46, 92, 138])
-  drawText(rgba, width, height, String(title || '').slice(0, 28), 24, 48, 3, [32, 36, 40])
-  drawText(rgba, width, height, String(detail || '').replace(/,/g, ' ').slice(0, 32), 24, 120, 2, [70, 76, 82])
+  const lines = wrapLabel(title, 22)
+  lines.forEach((line, index) => {
+    drawText(rgba, width, height, line, 24, 40 + index * 32, 3, [32, 36, 40])
+  })
+  drawText(rgba, width, height, String(detail || '').replace(/,/g, ' ').slice(0, 32), 24, 130, 2, [70, 76, 82])
   return encodePng(width, height, rgba)
 }
 

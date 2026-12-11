@@ -422,6 +422,7 @@ export function menuMessages() {
                 { id: 'dues_a101', title: 'Dues A-101', description: 'Stored demo dues' },
                 { id: 'rights', title: 'Member rights', description: 'Stored bye-law rights' },
                 { id: 'obligations', title: 'Obligations', description: 'Stored bye-law duties' },
+                { id: 'share_location', title: 'Share location', description: 'Send the pin you share' },
               ],
             },
           ],
