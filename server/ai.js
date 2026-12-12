@@ -34,6 +34,8 @@ import {
 import { followUpMessages, menuMessages, phraseForChoice, wantsMenu } from './whatsapp-interactive.js'
 import { cardChartPng, chartUrl, figureChartPng, projectChartPng, readChart, rememberChart, sampleProductPng, sampleReceiptPng } from './whatsapp-chart.js'
 import { sampleImageCaption, sampleImageKind } from './whatsapp-sample.js'
+import { storedRecordReply, wantsStoredRecord } from './whatsapp-links.js'
+import fs from 'node:fs'
 import {
   loadWhatsAppLocation,
   locationMessage,
@@ -2190,6 +2192,68 @@ export function registerAiRoutes(app) {
           })
         } catch (error) {
           console.error('WhatsApp inbox could not store the location request', error?.message || error)
+        }
+        rememberWhatsAppMessage(item.id)
+        last = { handled: true, sent, sendError, response }
+        continue
+      }
+      if (!chosen && wantsStoredRecord(question)) {
+        let record = null
+        try {
+          record = await storedRecordReply(question)
+        } catch (error) {
+          console.error('WhatsApp stored record could not be read', error?.message || error)
+          record = { text: 'The stored record could not be read.' }
+        }
+        const response = String(record?.text || '')
+        let sent = false
+        let sendError = null
+        if (response) {
+          const sendResult = await sendWhatsAppText(item.from, response)
+          sent = Boolean(sendResult.ok)
+          sendError = sendResult.error || null
+        }
+        if (record?.pin) {
+          const pinResult = await sendWhatsAppPayload(item.from, locationMessage(record.pin))
+          sent = sent && Boolean(pinResult.ok)
+          sendError = sendError || pinResult.error || null
+        }
+        if (record?.imagePath && fs.existsSync(record.imagePath)) {
+          const uploaded = await uploadWhatsAppImage(fs.readFileSync(record.imagePath))
+          const imageResult = uploaded.ok
+            ? await sendWhatsAppPayload(item.from, {
+              type: 'image',
+              image: { id: uploaded.id, caption: record.caption || response },
+            })
+            : uploaded
+          sent = sent && Boolean(imageResult.ok)
+          sendError = sendError || imageResult.error || null
+        }
+        if (record?.list?.interactive) {
+          const listResult = await sendWhatsAppPayload(item.from, {
+            type: 'interactive',
+            interactive: record.list.interactive,
+          })
+          sent = sent && Boolean(listResult.ok)
+          sendError = sendError || listResult.error || null
+        }
+        if (record?.cta?.interactive) {
+          const linkResult = await sendWhatsAppPayload(item.from, {
+            type: 'interactive',
+            interactive: record.cta.interactive,
+          })
+          sent = sent && Boolean(linkResult.ok)
+          sendError = sendError || linkResult.error || null
+        }
+        try {
+          await saveWhatsAppMessage(pool, {
+            sender,
+            direction: 'out',
+            text: response || record?.cta?.label || 'Stored record',
+            sent,
+          })
+        } catch (error) {
+          console.error('WhatsApp inbox could not store the stored-record reply', error?.message || error)
         }
         rememberWhatsAppMessage(item.id)
         last = { handled: true, sent, sendError, response }

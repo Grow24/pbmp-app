@@ -10,6 +10,7 @@ import { seedAiCatalog } from './catalog.js'
 import { registerAiRoutes } from './ai.js'
 import { ensureMcpServers, registerMcpRoutes } from './mcp.js'
 import { ensureBusinessRecords } from './mcp-records.js'
+import { registerPublicPages } from './public-pages.js'
 
 dotenv.config()
 
@@ -490,6 +491,7 @@ app.delete('/api/filters/:id', async (req, res) => {
 
 registerAiRoutes(app)
 registerMcpRoutes(app)
+registerPublicPages(app)
 
 if (fs.existsSync(path.join(distDir, 'index.html'))) {
   app.use(express.static(distDir))

@@ -1,5 +1,15 @@
 /** WhatsApp location request and pin, using only coordinates the user shared. */
 
+export function readStoredPin(place) {
+  if (place?.latitude == null || place?.longitude == null || place.latitude === '' || place.longitude === '') return null
+  return readSharedLocation({
+    latitude: place.latitude,
+    longitude: place.longitude,
+    name: place.name || '',
+    address: place.address || '',
+  })
+}
+
 export function readSharedLocation(location) {
   const latitude = Number(location?.latitude)
   const longitude = Number(location?.longitude)

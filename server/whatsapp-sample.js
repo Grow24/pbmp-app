@@ -2,8 +2,8 @@
 
 export function sampleImageKind(text) {
   const value = String(text || '').trim().toLowerCase()
-  if (['receipt', 'sample receipt'].includes(value)) return 'receipt'
-  if (['sample image', 'product photo', 'sample photo'].includes(value)) return 'product'
+  if (value === 'sample receipt') return 'receipt'
+  if (['sample image', 'sample photo'].includes(value)) return 'product'
   return ''
 }
 

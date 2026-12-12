@@ -1,5 +1,7 @@
 /** WhatsApp interactive replies. PBMP chooses the component and the stored question. */
 
+import { productPageUrl, projectPageUrl } from './whatsapp-links.js'
+
 export const CHOICE_PHRASES = {
   list_projects: 'list projects',
   bye_laws: 'what are the bye-laws',
@@ -49,6 +51,9 @@ export function phraseForChoice(choice) {
     if (unit[1] === 'penalty') return `calculate the penalty for unit ${unitId}`
     return `show payments for unit ${unitId}`
   }
+  const page = id.match(/^(page_project|product):(.+)$/)
+  if (page && PROJECT_SLUG.test(page[2]) && page[1] === 'page_project') return `open project ${page[2]}`
+  if (page && PRODUCT_ID.test(page[2]) && page[1] === 'product') return `open product ${page[2]}`
   const sales = id.match(/^(sales_forecast|sales_actual):([^:]+):([^:]+):([^:]+):([^:]+)$/)
   if (
     sales
@@ -258,18 +263,37 @@ export function followUpMessages(intention, result, question) {
     }).filter(Boolean)
     const list = listMessage('Stored project list', 'Stored projects.', 'View projects', 'Projects', rows)
     if (list) messages.push(list)
+    if (rows.length === 1) {
+      const url = projectPageUrl(rows[0].id.replace(/^project_status:/, ''))
+      if (url) {
+        messages.push({
+          label: `Open project page ${url}`,
+          interactive: {
+            type: 'cta_url',
+            body: { text: 'Stored project page.' },
+            action: {
+              name: 'cta_url',
+              parameters: { display_text: 'Open project', url },
+            },
+          },
+        })
+      }
+    }
     if (rows.length >= 2) {
       messages.push({
         label: 'Carousel: stored projects',
         carousel: {
           body: 'Stored projects.',
-          cards: rows.slice(0, 10).map((row) => ({
-            title: row.title,
-            body: row.description || row.title,
-            buttonId: '',
-            buttonTitle: 'Open PBMP',
-            url: 'https://pbmp.grow24.ai',
-          })),
+          cards: rows.slice(0, 10).map((row) => {
+            const projectId = row.id.replace(/^project_status:/, '')
+            return {
+              title: row.title,
+              body: row.description || row.title,
+              buttonId: '',
+              buttonTitle: 'Open project',
+              url: projectPageUrl(projectId),
+            }
+          }).filter((card) => card.url),
         },
       })
     }
@@ -283,6 +307,20 @@ export function followUpMessages(intention, result, question) {
     const buttons = projectButtons(projectId, current)
     if (buttons) messages.push(buttons)
     if (projectId && asked === 'evaluate_project_status') messages.push(projectCarousel(projectId))
+    const url = projectPageUrl(projectId)
+    if (url) {
+      messages.push({
+        label: `Open project page ${url}`,
+        interactive: {
+          type: 'cta_url',
+          body: { text: 'Stored project page.' },
+          action: {
+            name: 'cta_url',
+            parameters: { display_text: 'Open project', url },
+          },
+        },
+      })
+    }
   }
 
   if (asked === 'get_project_risks') {
@@ -455,6 +493,21 @@ export function followUpMessages(intention, result, question) {
     if (chart) messages.push(chart)
     const button = salesButton(asked === 'retrieve_sales' ? 'sales_forecast' : 'sales_actual', rows)
     if (button) messages.push(button)
+    const productId = String(rows[0]?.product_id || '').trim()
+    const url = productPageUrl(productId)
+    if (url) {
+      messages.push({
+        label: `Open product page ${url}`,
+        interactive: {
+          type: 'cta_url',
+          body: { text: 'Stored product page.' },
+          action: {
+            name: 'cta_url',
+            parameters: { display_text: 'Open product', url },
+          },
+        },
+      })
+    }
   }
 
   return messages.filter(Boolean)

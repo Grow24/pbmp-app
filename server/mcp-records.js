@@ -225,7 +225,11 @@ export async function ensureSocietyRecords() {
     'SELECT rule_id FROM pbmp_bye_laws WHERE society_id = ? AND rule_id = ? LIMIT 1',
     ['local', 'BL-1'],
   )
-  if (bye.length) return
+  if (bye.length) {
+    await ensureStoredPlaces()
+    await ensureStoredImages()
+    return
+  }
   await pool.query(
     `INSERT INTO pbmp_bye_laws (society_id, rule_id, kind, title, body, data_as_of) VALUES
       ('local', 'BL-1', 'rights', 'Inspect the minute book', 'A member may inspect the stored minute book. This is a stored demo rule, not a filed statute.', '2026-10-26'),
@@ -249,6 +253,135 @@ export async function ensureSocietyRecords() {
     `INSERT INTO pbmp_governance_rules (society_id, rule_id, title, body, data_as_of) VALUES
       ('local', 'GR-1', 'Quorum', 'Stored demo rule: the general body quorum written in this row is 11. This is not a live resolution.', '2026-10-26')`,
   )
+  await ensureStoredPlaces()
+  await ensureStoredImages()
+}
+
+async function ensureStoredPlaces() {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS pbmp_places (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      society_id VARCHAR(64) NOT NULL,
+      place_id VARCHAR(64) NOT NULL,
+      kind VARCHAR(32) NOT NULL,
+      name VARCHAR(160) NOT NULL,
+      address VARCHAR(240) NOT NULL DEFAULT '',
+      latitude DECIMAL(10,7) NULL,
+      longitude DECIMAL(10,7) NULL,
+      UNIQUE KEY uq_pbmp_place (society_id, place_id)
+    )
+  `)
+  const [office] = await pool.query(
+    'SELECT place_id FROM pbmp_places WHERE society_id = ? AND place_id = ? LIMIT 1',
+    ['local', 'office'],
+  )
+  if (!office.length) {
+    await pool.query(
+      `INSERT INTO pbmp_places (society_id, place_id, kind, name, address, latitude, longitude)
+       VALUES (?, ?, ?, ?, ?, NULL, NULL)`,
+      ['local', 'office', 'office', 'Society office', ''],
+    )
+  }
+  const [ticket] = await pool.query(
+    'SELECT place_id FROM pbmp_places WHERE society_id = ? AND place_id = ? LIMIT 1',
+    ['local', 'T-1001'],
+  )
+  if (!ticket.length) {
+    await pool.query(
+      `INSERT INTO pbmp_places (society_id, place_id, kind, name, address, latitude, longitude)
+       VALUES (?, ?, ?, ?, ?, NULL, NULL)`,
+      ['local', 'T-1001', 'ticket', 'Lift lobby light', 'A wing'],
+    )
+  }
+}
+
+async function ensureStoredImages() {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS pbmp_stored_images (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      kind VARCHAR(32) NOT NULL,
+      ref_id VARCHAR(64) NOT NULL,
+      file_name VARCHAR(180) NOT NULL,
+      caption VARCHAR(240) NOT NULL DEFAULT '',
+      UNIQUE KEY uq_pbmp_image (kind, ref_id)
+    )
+  `)
+}
+
+export async function readPlace(society, placeId) {
+  const id = societyId(society)
+  const selected = String(placeId || '').trim()
+  if (!id || !selected) return null
+  const [rows] = await pool.query(
+    'SELECT place_id, kind, name, address, latitude, longitude FROM pbmp_places WHERE society_id = ? AND place_id = ? LIMIT 1',
+    [id, selected],
+  )
+  return rows[0] || null
+}
+
+export async function listPlaces(society, kind) {
+  const id = societyId(society)
+  const selected = String(kind || '').trim()
+  const params = [id]
+  let sql = 'SELECT place_id, kind, name, address, latitude, longitude FROM pbmp_places WHERE society_id = ?'
+  if (selected) {
+    sql += ' AND kind = ?'
+    params.push(selected)
+  }
+  sql += ' ORDER BY place_id'
+  const [rows] = await pool.query(sql, params)
+  return rows
+}
+
+export async function readStoredImage(kind, refId) {
+  const imageKind = String(kind || '').trim()
+  const selected = String(refId || '').trim()
+  if (!imageKind || !selected) return null
+  const [rows] = await pool.query(
+    'SELECT kind, ref_id, file_name, caption FROM pbmp_stored_images WHERE kind = ? AND ref_id = ? LIMIT 1',
+    [imageKind, selected],
+  )
+  return rows[0] || null
+}
+
+export async function searchStoredProducts(query) {
+  const selected = String(query || '').trim()
+  const [rows] = await pool.query(
+    `SELECT DISTINCT product_id FROM pbmp_sales
+     WHERE ? = '' OR product_id LIKE ?
+     ORDER BY product_id`,
+    [selected, `%${selected}%`],
+  )
+  return rows.map((row) => String(row.product_id || '').trim()).filter(Boolean)
+}
+
+export async function getStoredProduct(productId) {
+  const selected = String(productId || '').trim()
+  if (!selected) return null
+  const [rows] = await pool.query(
+    `SELECT product_id, geography, kind, period_start, period_end, currency, revenue, units, gross_margin, customer_count, data_as_of
+     FROM pbmp_sales WHERE product_id = ? ORDER BY kind, period_start`,
+    [selected],
+  )
+  if (!rows.length) return null
+  return {
+    product_id: selected,
+    source: 'stored',
+    note: 'Stored demo sales. This is not a live finance feed.',
+    rows: rows.map((row) => ({
+      product_id: row.product_id,
+      geography: row.geography,
+      kind: row.kind,
+      period_start: dateText(row.period_start),
+      period_end: dateText(row.period_end),
+      currency: row.currency,
+      revenue: money(row.revenue),
+      units: Number(row.units),
+      gross_margin: money(row.gross_margin),
+      customer_count: Number(row.customer_count),
+      data_as_of: dateText(row.data_as_of),
+    })),
+  }
 }
 
 export async function listByeLaws(society, kind) {

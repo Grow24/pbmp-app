@@ -12,6 +12,15 @@ import {
 } from './whatsapp-location.js'
 import { cardChartPng, figureChartPng, sampleProductPng, sampleReceiptPng } from './whatsapp-chart.js'
 import { sampleImageCaption, sampleImageKind } from './whatsapp-sample.js'
+import { readStoredPin } from './whatsapp-location.js'
+import {
+  helpPageUrl,
+  paymentPageUrl,
+  productPageUrl,
+  projectPageUrl,
+  storedRecordReply,
+  wantsStoredRecord,
+} from './whatsapp-links.js'
 import { choiceFromFlowReply, configuredFlowId, flowMessage, wantsFlow } from './whatsapp-flow.js'
 import { readFileSync } from 'node:fs'
 
@@ -75,6 +84,8 @@ test('follow-ups use stored project, rule, and figure fields', () => {
   }), 'list projects')
   assert.equal(projects[0].interactive.type, 'list')
   assert.equal(projects[0].interactive.action.sections[0].rows[0].id, 'project_status:alpha')
+  assert.equal(projects[1].interactive.type, 'cta_url')
+  assert.equal(projects[1].interactive.action.parameters.url, 'https://www.pbmp.grow24.ai/projects/alpha')
 
   const status = followUpMessages('evaluate_project_status', JSON.stringify({
     status: 'Green',
@@ -86,6 +97,7 @@ test('follow-ups use stored project, rule, and figure fields', () => {
   assert.equal(status[1].interactive.type, 'button')
   assert.deepEqual(status[1].interactive.action.buttons.map((button) => button.reply.title), ['Actuals', 'Risks', 'Benefits'])
   assert.equal(status[2].carousel.cards.length, 3)
+  assert.equal(status[3].interactive.action.parameters.url, 'https://www.pbmp.grow24.ai/projects/alpha')
   for (const button of status[1].interactive.action.buttons) {
     assert.ok(button.reply.title.length <= 20)
     assert.ok(phraseForChoice(button.reply.id))
@@ -245,6 +257,7 @@ test('stored benefits, sales, and dues produce charts from their own figures', (
   assert.equal(sales[0].image.bars[0].value, 4200000)
   assert.equal(sales[0].image.bars[0].label, '2026-01-01')
   assert.equal(sales.some((item) => item.interactive?.type === 'button'), true)
+  assert.equal(sales.some((item) => item.interactive?.action?.parameters?.url === 'https://www.pbmp.grow24.ai/products/PBMP-CORE'), true)
 
   const dues = followUpMessages('retrieve_dues', JSON.stringify([
     { unit_id: 'A-101', period: '2026-10', amount: 2500, currency: 'INR', status: 'overdue' },
@@ -309,8 +322,10 @@ test('an image caption is read as the question', () => {
 
 test('sample image phrases send a labeled demo image, not a live photo', () => {
   assert.equal(sampleImageKind('sample image'), 'product')
-  assert.equal(sampleImageKind('product photo'), 'product')
-  assert.equal(sampleImageKind('receipt'), 'receipt')
+  assert.equal(sampleImageKind('sample photo'), 'product')
+  assert.equal(sampleImageKind('sample receipt'), 'receipt')
+  assert.equal(sampleImageKind('product photo'), '')
+  assert.equal(sampleImageKind('receipt'), '')
   assert.equal(sampleImageKind('list projects'), '')
   assert.match(sampleImageCaption('product'), /not a live product photo/i)
   assert.match(sampleImageCaption('receipt'), /not a live receipt/i)
@@ -320,6 +335,32 @@ test('sample image phrases send a labeled demo image, not a live photo', () => {
     assert.equal(png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])), true)
     assert.ok(png.length > 100)
   }
+})
+
+test('stored record links use known public pages and do not invent a pin', async () => {
+  assert.equal(helpPageUrl(), 'https://www.pbmp.grow24.ai/help')
+  assert.equal(projectPageUrl('alpha'), 'https://www.pbmp.grow24.ai/projects/alpha')
+  assert.equal(projectPageUrl('../etc'), '')
+  assert.equal(productPageUrl('PBMP-CORE'), 'https://www.pbmp.grow24.ai/products/PBMP-CORE')
+  assert.equal(paymentPageUrl('A-101'), 'https://www.pbmp.grow24.ai/payments/A-101')
+  assert.equal(wantsStoredRecord('help page'), true)
+  assert.equal(wantsStoredRecord('help'), false)
+  assert.equal(wantsStoredRecord('product search'), true)
+  assert.equal(wantsStoredRecord('checkout'), true)
+  assert.equal(phraseForChoice('page_project:alpha'), 'open project alpha')
+  assert.equal(phraseForChoice('product:PBMP-CORE'), 'open product PBMP-CORE')
+  assert.equal(readStoredPin({ latitude: null, longitude: null, name: 'Society office' }), null)
+  assert.equal(readStoredPin({ latitude: '', longitude: '', name: 'A wing' }), null)
+  const help = await storedRecordReply('help page')
+  assert.equal(help.cta.interactive.action.parameters.url, 'https://www.pbmp.grow24.ai/help')
+  const checkout = await storedRecordReply('checkout')
+  assert.match(checkout.text, /no checkout page/i)
+  assert.equal(checkout.cta.interactive.action.parameters.url, 'https://www.pbmp.grow24.ai/payments/A-101')
+  assert.equal(checkout.cta.interactive.action.parameters.display_text, 'Open payment')
+  const delivery = await storedRecordReply('delivery slots')
+  assert.equal(delivery.text, 'PBMP has no stored delivery slots.')
+  const booking = await storedRecordReply('booking')
+  assert.equal(booking.text, 'PBMP has no stored booking slots.')
 })
 
 test('a stored budget chart is a PNG', () => {
