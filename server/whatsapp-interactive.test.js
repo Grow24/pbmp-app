@@ -22,6 +22,7 @@ import {
   storedRecordReply,
   wantsStoredRecord,
 } from './whatsapp-links.js'
+import { ensureBusinessRecords } from './mcp-records.js'
 import { choiceFromFlowReply, configuredFlowId, flowMessage, wantsFlow } from './whatsapp-flow.js'
 import { readFileSync } from 'node:fs'
 
@@ -380,6 +381,11 @@ test('stored record links use known public pages and do not invent a pin', async
   assert.equal(checkout.cta.interactive.action.parameters.url, 'https://payment.grow24.ai')
   assert.equal(checkout.cta.interactive.action.parameters.display_text, 'Open checkout')
   assert.ok(checkout.cta.interactive.action.parameters.display_text.length <= 20)
+  await ensureBusinessRecords()
+  const office = await storedRecordReply('society office')
+  assert.equal(office.pin.latitude, 18.5067319)
+  assert.equal(office.pin.longitude, 73.9031631)
+  assert.match(office.text, /KPCT Mall/)
   const delivery = await storedRecordReply('delivery slots')
   assert.equal(delivery.text, 'PBMP has no stored delivery slots.')
   const booking = await storedRecordReply('booking')

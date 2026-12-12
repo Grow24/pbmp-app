@@ -275,11 +275,21 @@ async function ensureStoredPlaces() {
     'SELECT place_id FROM pbmp_places WHERE society_id = ? AND place_id = ? LIMIT 1',
     ['local', 'office'],
   )
+  const officeAddress = '321, EFC Business Center, 3rd Floor, A-Block, KPCT Mall, Fatimanagar, Pune 411013'
+  const officeLatitude = 18.506731948226292
+  const officeLongitude = 73.90316305884743
   if (!office.length) {
     await pool.query(
       `INSERT INTO pbmp_places (society_id, place_id, kind, name, address, latitude, longitude)
-       VALUES (?, ?, ?, ?, ?, NULL, NULL)`,
-      ['local', 'office', 'office', 'Society office', ''],
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      ['local', 'office', 'office', 'Society office', officeAddress, officeLatitude, officeLongitude],
+    )
+  } else {
+    await pool.query(
+      `UPDATE pbmp_places
+       SET address = ?, latitude = ?, longitude = ?
+       WHERE society_id = ? AND place_id = ? AND latitude IS NULL AND longitude IS NULL`,
+      [officeAddress, officeLatitude, officeLongitude, 'local', 'office'],
     )
   }
   const [ticket] = await pool.query(
