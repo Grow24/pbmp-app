@@ -191,6 +191,39 @@ export function figureChartPng({ title, bars, currency }) {
   return encodePng(width, height, rgba)
 }
 
+function sampleCard(lines, accent) {
+  const width = 640
+  const height = 420
+  const rgba = canvas(width, height, [246, 247, 244])
+  fillRect(rgba, width, height, 0, 0, width, 18, accent)
+  const ink = [32, 36, 40]
+  lines.forEach((line, index) => {
+    drawText(rgba, width, height, line, 28, 48 + index * 42, index === 0 ? 3 : 2, ink)
+  })
+  return encodePng(width, height, rgba)
+}
+
+export function sampleProductPng() {
+  return sampleCard([
+    'SAMPLE',
+    'PBMP-CORE',
+    'STORED DEMO PRODUCT',
+    'NOT A LIVE PHOTO',
+    'WHATSAPP IMAGE TRIAL',
+  ], [46, 92, 138])
+}
+
+export function sampleReceiptPng() {
+  return sampleCard([
+    'SAMPLE RECEIPT',
+    'NOT A LIVE RECEIPT',
+    'UNIT A-101',
+    'AMOUNT 2500 INR',
+    'PAID ON 2026-09-05',
+    'STORED DEMO PAYMENT',
+  ], [176, 84, 52])
+}
+
 function wrapLabel(text, width) {
   const words = String(text || '').toUpperCase().split(/\s+/).filter(Boolean)
   const lines = []

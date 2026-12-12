@@ -32,7 +32,8 @@ import {
   whatsAppReady,
 } from './whatsapp-channel.js'
 import { followUpMessages, menuMessages, phraseForChoice, wantsMenu } from './whatsapp-interactive.js'
-import { cardChartPng, chartUrl, figureChartPng, projectChartPng, readChart, rememberChart } from './whatsapp-chart.js'
+import { cardChartPng, chartUrl, figureChartPng, projectChartPng, readChart, rememberChart, sampleProductPng, sampleReceiptPng } from './whatsapp-chart.js'
+import { sampleImageCaption, sampleImageKind } from './whatsapp-sample.js'
 import {
   loadWhatsAppLocation,
   locationMessage,
@@ -1857,6 +1858,15 @@ export function registerAiRoutes(app) {
     res.send(png)
   })
 
+  app.get('/api/channels/whatsapp/samples/:kind', (req, res) => {
+    const kind = String(req.params.kind || '').replace(/\.png$/i, '')
+    const png = kind === 'receipt' ? sampleReceiptPng() : kind === 'product' ? sampleProductPng() : null
+    if (!png) return res.status(404).json({ error: 'Sample image is not available' })
+    res.set('Content-Type', 'image/png')
+    res.set('Cache-Control', 'public, max-age=300')
+    res.send(png)
+  })
+
   app.get('/api/channels/whatsapp/status', async (_req, res) => {
     const ready = whatsAppReady()
     const graph = await checkWhatsAppGraph()
@@ -2183,6 +2193,32 @@ export function registerAiRoutes(app) {
         }
         rememberWhatsAppMessage(item.id)
         last = { handled: true, sent, sendError, response }
+        continue
+      }
+      const sampleKind = !chosen ? sampleImageKind(question) : ''
+      if (sampleKind) {
+        const png = sampleKind === 'receipt' ? sampleReceiptPng() : sampleProductPng()
+        const caption = sampleImageCaption(sampleKind)
+        const uploaded = await uploadWhatsAppImage(png)
+        const sendResult = uploaded.ok
+          ? await sendWhatsAppPayload(item.from, {
+            type: 'image',
+            image: { id: uploaded.id, caption },
+          })
+          : uploaded
+        const sent = Boolean(sendResult.ok)
+        try {
+          await saveWhatsAppMessage(pool, {
+            sender,
+            direction: 'out',
+            text: caption,
+            sent,
+          })
+        } catch (error) {
+          console.error('WhatsApp inbox could not store the sample image', error?.message || error)
+        }
+        rememberWhatsAppMessage(item.id)
+        last = { handled: true, sent, sendError: sendResult.error || null, response: caption }
         continue
       }
       if (!chosen && wantsFlow(question)) {

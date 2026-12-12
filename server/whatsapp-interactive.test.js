@@ -10,7 +10,8 @@ import {
   wantsLocationRequest,
   wantsStoredLocation,
 } from './whatsapp-location.js'
-import { cardChartPng, figureChartPng } from './whatsapp-chart.js'
+import { cardChartPng, figureChartPng, sampleProductPng, sampleReceiptPng } from './whatsapp-chart.js'
+import { sampleImageCaption, sampleImageKind } from './whatsapp-sample.js'
 import { choiceFromFlowReply, configuredFlowId, flowMessage, wantsFlow } from './whatsapp-flow.js'
 import { readFileSync } from 'node:fs'
 
@@ -304,6 +305,21 @@ test('an image caption is read as the question', () => {
   })
   assert.equal(items[0].text, 'list projects')
   assert.equal(items[0].unsupported, undefined)
+})
+
+test('sample image phrases send a labeled demo image, not a live photo', () => {
+  assert.equal(sampleImageKind('sample image'), 'product')
+  assert.equal(sampleImageKind('product photo'), 'product')
+  assert.equal(sampleImageKind('receipt'), 'receipt')
+  assert.equal(sampleImageKind('list projects'), '')
+  assert.match(sampleImageCaption('product'), /not a live product photo/i)
+  assert.match(sampleImageCaption('receipt'), /not a live receipt/i)
+  assert.match(sampleImageCaption('receipt'), /2500 INR/)
+  assert.match(sampleImageCaption('receipt'), /A-101/)
+  for (const png of [sampleProductPng(), sampleReceiptPng()]) {
+    assert.equal(png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])), true)
+    assert.ok(png.length > 100)
+  }
 })
 
 test('a stored budget chart is a PNG', () => {
