@@ -83,8 +83,12 @@ function projectQuery(value) {
 }
 
 function paymentQuery(value) {
-  const match = value.match(/^(?:payment page|open payment|payment record)(?:\s+(.+))?$/)
+  const match = value.match(/^(?:payment record)(?:\s+(.+))?$/)
   return match ? String(match[1] || '').trim().toUpperCase() : null
+}
+
+function wantsCheckoutPage(value) {
+  return ['payment page', 'open payment'].includes(value)
 }
 
 function placeRequest(value) {
@@ -129,6 +133,7 @@ export function wantsStoredRecord(text) {
   const value = clean(text)
   return Boolean(
     wantsHelp(value)
+    || wantsCheckoutPage(value)
     || wantsPageIndex(value)
     || productQuery(value) !== null
     || projectQuery(value) !== null
@@ -269,9 +274,9 @@ export async function storedRecordReply(text) {
   const flow = unavailableFlow(value)
   if (flow === 'delivery') return { text: 'PBMP has no stored delivery slots.' }
   if (flow === 'booking') return { text: 'PBMP has no stored booking slots.' }
-  if (flow === 'checkout') {
+  if (flow === 'checkout' || wantsCheckoutPage(value)) {
     return {
-      text: 'PBMP checkout is the subscription payment page. A successful checkout can move real money. This is not the stored society payment record.',
+      text: 'PBMP payment page is the subscription checkout. A successful checkout can move real money. This is not the stored society payment record.',
       cta: cta('Open PBMP checkout', 'Open the PBMP subscription checkout.', 'Open checkout', checkoutPageUrl()),
     }
   }

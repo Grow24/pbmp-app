@@ -64,7 +64,7 @@ export function registerPublicPages(app) {
       </div>
       <div class="card">
         <h2>WhatsApp</h2>
-        <p>Send a stored question, or choose a stored question from the menu. Help page, project page, product search, and payment page open these stored pages. Checkout opens the PBMP subscription payment page. A successful checkout can move real money.</p>
+        <p>Send a stored question, or choose a stored question from the menu. Help page, project page, and product search open these stored pages. Payment page and checkout open the PBMP subscription payment page. A successful checkout can move real money. Payment record opens the stored payment record.</p>
       </div>
     `))
   })

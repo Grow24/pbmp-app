@@ -56,7 +56,7 @@ export function phraseForChoice(choice) {
   const page = id.match(/^(page_project|product|page_payment):(.+)$/)
   if (page && PROJECT_SLUG.test(page[2]) && page[1] === 'page_project') return `open project ${page[2]}`
   if (page && PRODUCT_ID.test(page[2]) && page[1] === 'product') return `open product ${page[2]}`
-  if (page && UNIT_ID.test(page[2]) && page[1] === 'page_payment') return `payment page ${page[2].toUpperCase()}`
+  if (page && UNIT_ID.test(page[2]) && page[1] === 'page_payment') return `payment record ${page[2].toUpperCase()}`
   const sales = id.match(/^(sales_forecast|sales_actual):([^:]+):([^:]+):([^:]+):([^:]+)$/)
   if (
     sales
