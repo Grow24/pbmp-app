@@ -52,6 +52,7 @@ export function phraseForChoice(choice) {
     return `show payments for unit ${unitId}`
   }
   if (id === 'page_help') return 'help page'
+  if (id === 'page_checkout') return 'checkout'
   const page = id.match(/^(page_project|product|page_payment):(.+)$/)
   if (page && PROJECT_SLUG.test(page[2]) && page[1] === 'page_project') return `open project ${page[2]}`
   if (page && PRODUCT_ID.test(page[2]) && page[1] === 'product') return `open product ${page[2]}`

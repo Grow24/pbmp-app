@@ -27,6 +27,10 @@ export function helpPageUrl() {
   return `${PUBLIC_HOST}/help`
 }
 
+export function checkoutPageUrl() {
+  return 'https://payment.grow24.ai'
+}
+
 export function projectPageUrl(slug) {
   const id = String(slug || '').trim()
   return PROJECT_SLUG.test(id) ? `${PUBLIC_HOST}/projects/${id}` : ''
@@ -136,7 +140,10 @@ export function wantsStoredRecord(text) {
 }
 
 async function storedPageRows() {
-  const rows = [{ id: 'page_help', title: 'Help page', description: 'PBMP help' }]
+  const rows = [
+    { id: 'page_help', title: 'Help page', description: 'PBMP help' },
+    { id: 'page_checkout', title: 'Checkout', description: 'PBMP subscription checkout' },
+  ]
   const listed = await listProjects(20, 0)
   for (const project of listed.projects || []) {
     const id = String(project.project_id || '').trim()
@@ -263,10 +270,9 @@ export async function storedRecordReply(text) {
   if (flow === 'delivery') return { text: 'PBMP has no stored delivery slots.' }
   if (flow === 'booking') return { text: 'PBMP has no stored booking slots.' }
   if (flow === 'checkout') {
-    const url = paymentPageUrl('A-101')
     return {
-      text: 'PBMP has no checkout page and no payment link. The stored demo payment record for unit A-101 can be opened. This is not a live receipt.',
-      cta: cta('Open stored payment record', 'Stored payment record for unit A-101. This is not a checkout.', 'Open payment', url),
+      text: 'PBMP checkout is the subscription payment page. A successful checkout can move real money. This is not the stored society payment record.',
+      cta: cta('Open PBMP checkout', 'Open the PBMP subscription checkout.', 'Open checkout', checkoutPageUrl()),
     }
   }
 

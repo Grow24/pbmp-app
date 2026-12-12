@@ -14,6 +14,7 @@ import { cardChartPng, figureChartPng, sampleProductPng, sampleReceiptPng } from
 import { sampleImageCaption, sampleImageKind } from './whatsapp-sample.js'
 import { readStoredPin } from './whatsapp-location.js'
 import {
+  checkoutPageUrl,
   helpPageUrl,
   paymentPageUrl,
   productPageUrl,
@@ -340,6 +341,7 @@ test('sample image phrases send a labeled demo image, not a live photo', () => {
 
 test('stored record links use known public pages and do not invent a pin', async () => {
   assert.equal(helpPageUrl(), 'https://www.pbmp.grow24.ai/help')
+  assert.equal(checkoutPageUrl(), 'https://payment.grow24.ai')
   assert.equal(projectPageUrl('alpha'), 'https://www.pbmp.grow24.ai/projects/alpha')
   assert.equal(projectPageUrl('../etc'), '')
   assert.equal(productPageUrl('PBMP-CORE'), 'https://www.pbmp.grow24.ai/products/PBMP-CORE')
@@ -349,6 +351,7 @@ test('stored record links use known public pages and do not invent a pin', async
   assert.equal(wantsStoredRecord('page'), true)
   assert.equal(wantsStoredRecord('product search'), true)
   assert.equal(phraseForChoice('page_help'), 'help page')
+  assert.equal(phraseForChoice('page_checkout'), 'checkout')
   assert.equal(phraseForChoice('page_payment:A-101'), 'payment page A-101')
   assert.equal(wantsStoredRecord('checkout'), true)
   assert.equal(phraseForChoice('page_project:alpha'), 'open project alpha')
@@ -362,6 +365,7 @@ test('stored record links use known public pages and do not invent a pin', async
   assert.equal(pages.list.interactive.type, 'list')
   assert.deepEqual(pages.list.interactive.action.sections[0].rows.map((row) => row.id), [
     'page_help',
+    'page_checkout',
     'page_project:alpha',
     'product:PBMP-CORE',
     'page_payment:A-101',
@@ -371,9 +375,11 @@ test('stored record links use known public pages and do not invent a pin', async
     assert.ok(phraseForChoice(row.id))
   }
   const checkout = await storedRecordReply('checkout')
-  assert.match(checkout.text, /no checkout page/i)
-  assert.equal(checkout.cta.interactive.action.parameters.url, 'https://www.pbmp.grow24.ai/payments/A-101')
-  assert.equal(checkout.cta.interactive.action.parameters.display_text, 'Open payment')
+  assert.match(checkout.text, /can move real money/i)
+  assert.match(checkout.text, /not the stored society payment record/i)
+  assert.equal(checkout.cta.interactive.action.parameters.url, 'https://payment.grow24.ai')
+  assert.equal(checkout.cta.interactive.action.parameters.display_text, 'Open checkout')
+  assert.ok(checkout.cta.interactive.action.parameters.display_text.length <= 20)
   const delivery = await storedRecordReply('delivery slots')
   assert.equal(delivery.text, 'PBMP has no stored delivery slots.')
   const booking = await storedRecordReply('booking')

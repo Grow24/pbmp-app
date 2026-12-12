@@ -56,6 +56,7 @@ export function registerPublicPages(app) {
         <p><a href="/admin">Open admin</a></p>
         <p><a href="/projects/alpha">Open stored project alpha</a></p>
         <p><a href="/payments/A-101">Open stored payment record A-101</a></p>
+        <p><a href="https://payment.grow24.ai">Open PBMP subscription checkout</a></p>
       </div>
       <div class="card">
         <h2>Stored products</h2>
@@ -63,7 +64,7 @@ export function registerPublicPages(app) {
       </div>
       <div class="card">
         <h2>WhatsApp</h2>
-        <p>Send a stored question, or choose a stored question from the menu. Help page, project page, product search, and payment page open these stored pages. PBMP has no checkout page.</p>
+        <p>Send a stored question, or choose a stored question from the menu. Help page, project page, product search, and payment page open these stored pages. Checkout opens the PBMP subscription payment page. A successful checkout can move real money.</p>
       </div>
     `))
   })
