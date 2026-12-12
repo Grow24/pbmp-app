@@ -51,9 +51,11 @@ export function phraseForChoice(choice) {
     if (unit[1] === 'penalty') return `calculate the penalty for unit ${unitId}`
     return `show payments for unit ${unitId}`
   }
-  const page = id.match(/^(page_project|product):(.+)$/)
+  if (id === 'page_help') return 'help page'
+  const page = id.match(/^(page_project|product|page_payment):(.+)$/)
   if (page && PROJECT_SLUG.test(page[2]) && page[1] === 'page_project') return `open project ${page[2]}`
   if (page && PRODUCT_ID.test(page[2]) && page[1] === 'product') return `open product ${page[2]}`
+  if (page && UNIT_ID.test(page[2]) && page[1] === 'page_payment') return `payment page ${page[2].toUpperCase()}`
   const sales = id.match(/^(sales_forecast|sales_actual):([^:]+):([^:]+):([^:]+):([^:]+)$/)
   if (
     sales
@@ -515,7 +517,7 @@ export function followUpMessages(intention, result, question) {
 
 export function wantsMenu(text) {
   const value = String(text || '').trim().toLowerCase()
-  return ['hello', 'hi', 'menu', 'help', 'start', 'options', 'namaste'].includes(value)
+  return ['hello', 'hi', 'menu', 'start', 'options', 'namaste'].includes(value)
 }
 
 export function menuMessages() {

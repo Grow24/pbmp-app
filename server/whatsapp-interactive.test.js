@@ -26,6 +26,7 @@ import { readFileSync } from 'node:fs'
 
 test('menu words open the stored question menu', () => {
   assert.equal(wantsMenu('Hello'), true)
+  assert.equal(wantsMenu('help'), false)
   assert.equal(wantsMenu('list projects'), false)
 })
 
@@ -344,15 +345,31 @@ test('stored record links use known public pages and do not invent a pin', async
   assert.equal(productPageUrl('PBMP-CORE'), 'https://www.pbmp.grow24.ai/products/PBMP-CORE')
   assert.equal(paymentPageUrl('A-101'), 'https://www.pbmp.grow24.ai/payments/A-101')
   assert.equal(wantsStoredRecord('help page'), true)
-  assert.equal(wantsStoredRecord('help'), false)
+  assert.equal(wantsStoredRecord('help'), true)
+  assert.equal(wantsStoredRecord('page'), true)
   assert.equal(wantsStoredRecord('product search'), true)
+  assert.equal(phraseForChoice('page_help'), 'help page')
+  assert.equal(phraseForChoice('page_payment:A-101'), 'payment page A-101')
   assert.equal(wantsStoredRecord('checkout'), true)
   assert.equal(phraseForChoice('page_project:alpha'), 'open project alpha')
   assert.equal(phraseForChoice('product:PBMP-CORE'), 'open product PBMP-CORE')
   assert.equal(readStoredPin({ latitude: null, longitude: null, name: 'Society office' }), null)
   assert.equal(readStoredPin({ latitude: '', longitude: '', name: 'A wing' }), null)
-  const help = await storedRecordReply('help page')
+  const help = await storedRecordReply('help')
   assert.equal(help.cta.interactive.action.parameters.url, 'https://www.pbmp.grow24.ai/help')
+  assert.equal(help.cta.interactive.action.parameters.display_text, 'Open help')
+  const pages = await storedRecordReply('page')
+  assert.equal(pages.list.interactive.type, 'list')
+  assert.deepEqual(pages.list.interactive.action.sections[0].rows.map((row) => row.id), [
+    'page_help',
+    'page_project:alpha',
+    'product:PBMP-CORE',
+    'page_payment:A-101',
+  ])
+  for (const row of pages.list.interactive.action.sections[0].rows) {
+    assert.ok(row.title.length <= 24)
+    assert.ok(phraseForChoice(row.id))
+  }
   const checkout = await storedRecordReply('checkout')
   assert.match(checkout.text, /no checkout page/i)
   assert.equal(checkout.cta.interactive.action.parameters.url, 'https://www.pbmp.grow24.ai/payments/A-101')

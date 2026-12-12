@@ -113,10 +113,19 @@ function liveImageKind(value) {
   return ''
 }
 
+function wantsHelp(value) {
+  return ['help', 'help page', 'open help', 'help link'].includes(value)
+}
+
+function wantsPageIndex(value) {
+  return ['page', 'pages', 'open page', 'open pages', 'stored pages'].includes(value)
+}
+
 export function wantsStoredRecord(text) {
   const value = clean(text)
   return Boolean(
-    ['help page', 'open help', 'help link'].includes(value)
+    wantsHelp(value)
+    || wantsPageIndex(value)
     || productQuery(value) !== null
     || projectQuery(value) !== null
     || paymentQuery(value) !== null
@@ -124,6 +133,38 @@ export function wantsStoredRecord(text) {
     || unavailableFlow(value)
     || liveImageKind(value),
   )
+}
+
+async function storedPageRows() {
+  const rows = [{ id: 'page_help', title: 'Help page', description: 'PBMP help' }]
+  const listed = await listProjects(20, 0)
+  for (const project of listed.projects || []) {
+    const id = String(project.project_id || '').trim()
+    if (!PROJECT_SLUG.test(id)) continue
+    rows.push({
+      id: `page_project:${id}`,
+      title: String(project.name || id).slice(0, 24),
+      description: 'Stored project page',
+    })
+  }
+  for (const productId of await searchStoredProducts('')) {
+    if (!PRODUCT_ID.test(productId)) continue
+    rows.push({
+      id: `product:${productId}`,
+      title: productId.slice(0, 24),
+      description: 'Stored product page',
+    })
+  }
+  const payments = await listPayments('local', '')
+  const units = [...new Set((payments.payments || []).map((row) => String(row.unit_id || '').toUpperCase()).filter((id) => UNIT_ID.test(id)))]
+  for (const unit of units) {
+    rows.push({
+      id: `page_payment:${unit}`,
+      title: `Payment ${unit}`.slice(0, 24),
+      description: 'Stored payment record',
+    })
+  }
+  return rows.slice(0, 10)
 }
 
 function placeReply(place, missing) {
@@ -153,10 +194,29 @@ export async function storedRecordReply(text) {
   const value = clean(text)
   if (!wantsStoredRecord(value)) return null
 
-  if (['help page', 'open help', 'help link'].includes(value)) {
+  if (wantsHelp(value)) {
     return {
       text: 'PBMP help is the stored workbench help page.',
       cta: cta('Open help page', 'Open the PBMP help page.', 'Open help', helpPageUrl()),
+    }
+  }
+
+  if (wantsPageIndex(value)) {
+    const rows = await storedPageRows()
+    if (!rows.length) return { text: 'No stored page is saved.' }
+    return {
+      text: 'Stored PBMP pages.',
+      list: {
+        label: 'Stored PBMP pages',
+        interactive: {
+          type: 'list',
+          body: { text: 'Choose a stored PBMP page.' },
+          action: {
+            button: 'View pages',
+            sections: [{ title: 'Pages', rows }],
+          },
+        },
+      },
     }
   }
 
