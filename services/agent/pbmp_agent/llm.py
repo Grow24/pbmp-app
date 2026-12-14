@@ -4,18 +4,59 @@ import json
 import os
 import re
 
-from pbmp_agent.intention import IntentionProposal
+from typing import get_args
 
-INTERPRET_INSTRUCTIONS = """Convert the user message into one JSON object for PBMP.
-Allowed intention values are only "list_projects", "get_project", "get_project_actuals", "get_project_risks", "get_project_benefits", "evaluate_project_status", "retrieve_rights", "retrieve_obligations", "retrieve_bye_law", "validate_rule", "raise_ticket", "retrieve_ticket_status", "modify_ticket", "cancel_ticket", "escalate_ticket", "retrieve_dues", "calculate_penalty", "retrieve_payments", "retrieve_sales", "retrieve_sales_forecast", and "retrieve_governance_rule".
-Use evaluate_project_status when the user asks for a project's status. Do not send budget or actual cost.
-Use retrieve_sales for stored sales actuals and retrieve_sales_forecast for a stored forecast. Copy product_id, geography, start_date, and end_date only from the user's words.
-Use retrieve_bye_law for bye-laws, retrieve_rights for member rights, retrieve_obligations for member obligations, and validate_rule only when the user names a rule id.
-Use raise_ticket when the user asks to open a ticket, and put their words in title. Use retrieve_ticket_status for an existing ticket. Use modify_ticket when the user asks to change or rename a ticket, and put the new title in title. Use cancel_ticket when the user asks to cancel a ticket. Use escalate_ticket when the user asks to escalate a ticket. Copy ticket_id only from the user's words.
-Use retrieve_dues, calculate_penalty, and retrieve_payments for stored society money questions. Use retrieve_governance_rule for quorum or governance.
-Fields: intention, project_id, product_id, geography, start_date, end_date, title, ticket_id, unit_id, rule_id, topic, limit, offset.
-Do not invent a project id, product id, geography, date, ticket id, unit id, rule id, or amount. Leave a field null when the user did not say it.
-Do not return a society id. If the message is none of these, set intention to "unsupported".
+from pbmp_agent.intention import IntentionProposal, StructuredIntention
+
+ALLOWED_INTENTIONS = tuple(get_args(StructuredIntention.model_fields["intention"].annotation))
+
+INTENTION_DETAILS = (
+    ("list_projects", "List stored projects.", "limit, offset"),
+    ("get_project", "Read one stored project.", "project_id"),
+    ("get_project_actuals", "Read stored project actuals.", "project_id"),
+    ("get_project_risks", "Read stored project risks.", "project_id, limit"),
+    ("get_project_benefits", "Read stored project benefits.", "project_id"),
+    ("evaluate_project_status", "Read stored project status. Do not send budget or actual cost.", "project_id"),
+    ("retrieve_rights", "Read stored member rights.", "none; society comes from the channel"),
+    ("retrieve_obligations", "Read stored member obligations.", "none; society comes from the channel"),
+    ("retrieve_bye_law", "Read stored bye-laws.", "none; society comes from the channel"),
+    ("validate_rule", "Check a named stored rule.", "rule_id"),
+    ("raise_ticket", "Open a ticket and keep the user's words in title.", "title"),
+    ("retrieve_ticket_status", "Read an existing ticket.", "ticket_id"),
+    ("modify_ticket", "Change or rename a ticket.", "ticket_id, title"),
+    ("cancel_ticket", "Cancel a ticket.", "ticket_id"),
+    ("escalate_ticket", "Escalate a ticket.", "ticket_id"),
+    ("retrieve_dues", "Read stored dues.", "unit_id"),
+    ("calculate_penalty", "Read the stored penalty.", "unit_id"),
+    ("retrieve_payments", "Read stored payments.", "unit_id"),
+    ("retrieve_sales", "Read stored sales actuals.", "product_id, geography, start_date, end_date"),
+    ("retrieve_sales_forecast", "Read a stored sales forecast.", "product_id, geography, start_date, end_date"),
+    ("retrieve_governance_rule", "Read a stored governance rule, including quorum.", "topic"),
+)
+
+DETAIL_FIELDS = (
+    "project_id",
+    "product_id",
+    "geography",
+    "start_date",
+    "end_date",
+    "title",
+    "ticket_id",
+    "unit_id",
+    "rule_id",
+    "topic",
+    "limit",
+    "offset",
+)
+
+INTERPRET_INSTRUCTIONS = """The user message has been padded with every possible PBMP intention and the details of each.
+Return one JSON object with selected and intentions.
+intentions must contain every intention from the padded list, even when the user asked one thing.
+Each item must include intention, matches, reason, and details.
+matches is true only for the intention the user asked. If none match, selected is "unsupported" and every matches is false.
+details must copy project_id, product_id, geography, start_date, end_date, title, ticket_id, unit_id, rule_id, topic, limit, and offset only from the user's words. Leave a field null when the user did not say it.
+Do not invent a project id, product id, geography, date, ticket id, unit id, rule id, or amount.
+Do not return a society id. Do not return budget, actual cost, revenue, payment amount, or any other stored figure.
 Return JSON only."""
 
 FORMULATE_INSTRUCTIONS = """Write a short answer using only the PBMP tool result in the user message.
@@ -53,12 +94,65 @@ def _json_object(text: str) -> dict:
     return parsed
 
 
+def intention_catalog_text() -> str:
+    lines = []
+    for index, (intention, meaning, details) in enumerate(INTENTION_DETAILS, start=1):
+        lines.append(f"{index}. {intention} — {meaning} Details: {details}.")
+    return "\n".join(lines)
+
+
+def padded_intention_message(message: str) -> str:
+    return (
+        "User message:\n"
+        f"{str(message or '').strip()}\n\n"
+        "Possible intentions and details:\n"
+        f"{intention_catalog_text()}\n\n"
+        "Return JSON with selected and intentions. "
+        "Include every intention above, with its details, even if the user asked one thing."
+    )
+
+
+def proposal_from_catalog(payload: dict) -> IntentionProposal:
+    rows = payload.get("intentions")
+    if not isinstance(rows, list):
+        raise ValueError("The interpreter did not return the intention list.")
+    by_name: dict[str, dict] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError("An intention row was not an object.")
+        name = str(row.get("intention") or "").strip()
+        if name in by_name:
+            raise ValueError("The intention list repeated an intention.")
+        by_name[name] = row
+    missing = [name for name in ALLOWED_INTENTIONS if name not in by_name]
+    if missing:
+        raise ValueError("The intention list did not include every possible intention.")
+    selected = str(payload.get("selected") or "").strip()
+    if not selected:
+        matched = [name for name in ALLOWED_INTENTIONS if by_name[name].get("matches") is True]
+        selected = matched[0] if len(matched) == 1 else "unsupported"
+    if selected == "unsupported":
+        return IntentionProposal(intention="unsupported")
+    if selected not in ALLOWED_INTENTIONS:
+        raise ValueError("The selected intention is not one PBMP can run.")
+    chosen = by_name[selected]
+    if "matches" in chosen and chosen.get("matches") is not True:
+        return IntentionProposal(intention="unsupported")
+    details = chosen.get("details")
+    if details is None:
+        details = {}
+    if not isinstance(details, dict):
+        raise ValueError("The selected intention details were not an object.")
+    values = {field: details.get(field) for field in DETAIL_FIELDS}
+    return IntentionProposal.model_validate({"intention": selected, **values})
+
+
 def interpret(message: str, mode: str | None = None) -> IntentionProposal:
     selected = mode or llm_mode()
     if selected == "deterministic":
         return _interpret_for_tests(message)
-    proposal = IntentionProposal.model_validate(_json_object(_chat("pbmp-intention", INTERPRET_INSTRUCTIONS, message)))
-    return proposal
+    raw = _chat("pbmp-intention", INTERPRET_INSTRUCTIONS, padded_intention_message(message))
+    return proposal_from_catalog(_json_object(raw))
 
 
 def formulate(intention: str, tool_result: str, mode: str | None = None) -> str:

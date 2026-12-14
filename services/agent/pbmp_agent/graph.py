@@ -53,7 +53,14 @@ def build_graph(call_tool, checkpointer=None):
         }
 
     async def interpret_intention(state: AgentState) -> AgentState:
-        proposal: IntentionProposal = interpret(state["message"], state.get("mode"))
+        try:
+            proposal: IntentionProposal = interpret(state["message"], state.get("mode"))
+        except Exception:
+            return {
+                "intention": "unsupported",
+                "error": "The intention list could not be read.",
+                "authorized": False,
+            }
         return {
             "intention": proposal.intention,
             "project_id": proposal.project_id,
@@ -71,6 +78,8 @@ def build_graph(call_tool, checkpointer=None):
         }
 
     async def validate(state: AgentState) -> AgentState:
+        if state.get("error"):
+            return {}
         if state.get("intention") == "unsupported":
             return {
                 "error": (
