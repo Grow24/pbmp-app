@@ -11,6 +11,7 @@ import {
   wantsStoredLocation,
 } from './whatsapp-location.js'
 import { cardChartPng, figureChartPng, sampleProductPng, sampleReceiptPng } from './whatsapp-chart.js'
+import { sampleImageAsset } from './whatsapp-sample.js'
 import { sampleImageCaption, sampleImageKind } from './whatsapp-sample.js'
 import { readStoredPin } from './whatsapp-location.js'
 import {
@@ -327,6 +328,8 @@ test('sample image phrases send a labeled demo image, not a live photo', () => {
   assert.equal(sampleImageKind('sample image'), 'product')
   assert.equal(sampleImageKind('sample photo'), 'product')
   assert.equal(sampleImageKind('sample receipt'), 'receipt')
+  assert.equal(sampleImageKind('sample invoice receipt'), 'invoice-receipt')
+  assert.equal(sampleImageKind('sample receipt photo'), 'invoice-receipt')
   assert.equal(sampleImageKind('product photo'), '')
   assert.equal(sampleImageKind('receipt'), '')
   assert.equal(sampleImageKind('list projects'), '')
@@ -334,10 +337,17 @@ test('sample image phrases send a labeled demo image, not a live photo', () => {
   assert.match(sampleImageCaption('receipt'), /not a live receipt/i)
   assert.match(sampleImageCaption('receipt'), /2500 INR/)
   assert.match(sampleImageCaption('receipt'), /A-101/)
+  assert.match(sampleImageCaption('invoice-receipt'), /not a live receipt/i)
+  assert.match(sampleImageCaption('invoice-receipt'), /not the stored A-101 payment/i)
+  assert.equal(sampleImageCaption('invoice-receipt').includes('13715'), false)
   for (const png of [sampleProductPng(), sampleReceiptPng()]) {
     assert.equal(png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])), true)
     assert.ok(png.length > 100)
   }
+  const invoice = sampleImageAsset('invoice-receipt')
+  assert.equal(invoice.mime, 'image/jpeg')
+  assert.equal(invoice.bytes.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff])), true)
+  assert.ok(invoice.bytes.length > 100)
 })
 
 test('stored record links use known public pages and do not invent a pin', async () => {

@@ -32,8 +32,8 @@ import {
   whatsAppReady,
 } from './whatsapp-channel.js'
 import { followUpMessages, menuMessages, phraseForChoice, wantsMenu } from './whatsapp-interactive.js'
-import { cardChartPng, chartUrl, figureChartPng, projectChartPng, readChart, rememberChart, sampleProductPng, sampleReceiptPng } from './whatsapp-chart.js'
-import { sampleImageCaption, sampleImageKind } from './whatsapp-sample.js'
+import { cardChartPng, chartUrl, figureChartPng, projectChartPng, readChart, rememberChart } from './whatsapp-chart.js'
+import { sampleImageAsset, sampleImageCaption, sampleImageKind } from './whatsapp-sample.js'
 import { storedRecordReply, wantsStoredRecord } from './whatsapp-links.js'
 import fs from 'node:fs'
 import {
@@ -1861,12 +1861,12 @@ export function registerAiRoutes(app) {
   })
 
   app.get('/api/channels/whatsapp/samples/:kind', (req, res) => {
-    const kind = String(req.params.kind || '').replace(/\.png$/i, '')
-    const png = kind === 'receipt' ? sampleReceiptPng() : kind === 'product' ? sampleProductPng() : null
-    if (!png) return res.status(404).json({ error: 'Sample image is not available' })
-    res.set('Content-Type', 'image/png')
+    const kind = String(req.params.kind || '').replace(/\.(png|jpe?g)$/i, '')
+    const sample = sampleImageAsset(kind)
+    if (!sample) return res.status(404).json({ error: 'Sample image is not available' })
+    res.set('Content-Type', sample.mime)
     res.set('Cache-Control', 'public, max-age=300')
-    res.send(png)
+    res.send(sample.bytes)
   })
 
   app.get('/api/channels/whatsapp/status', async (_req, res) => {
@@ -1924,7 +1924,7 @@ export function registerAiRoutes(app) {
     })
   }
 
-  async function uploadWhatsAppImage(png) {
+  async function uploadWhatsAppImage(png, mime = 'image/png', filename = 'chart.png') {
     const token = String(process.env.WHATSAPP_TOKEN || '').trim()
     const phoneId = String(process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim()
     if (!token || !phoneId || !png) {
@@ -1932,8 +1932,8 @@ export function registerAiRoutes(app) {
     }
     const form = new FormData()
     form.set('messaging_product', 'whatsapp')
-    form.set('type', 'image/png')
-    form.set('file', new Blob([png], { type: 'image/png' }), 'chart.png')
+    form.set('type', mime)
+    form.set('file', new Blob([png], { type: mime }), filename)
     const upstream = await fetch(`https://graph.facebook.com/v21.0/${phoneId}/media`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}` },
@@ -2261,9 +2261,11 @@ export function registerAiRoutes(app) {
       }
       const sampleKind = !chosen ? sampleImageKind(question) : ''
       if (sampleKind) {
-        const png = sampleKind === 'receipt' ? sampleReceiptPng() : sampleProductPng()
+        const sample = sampleImageAsset(sampleKind)
         const caption = sampleImageCaption(sampleKind)
-        const uploaded = await uploadWhatsAppImage(png)
+        const uploaded = sample
+          ? await uploadWhatsAppImage(sample.bytes, sample.mime, sample.filename)
+          : { ok: false, id: null, error: { code: null, type: 'config', message: 'sample_image_missing' } }
         const sendResult = uploaded.ok
           ? await sendWhatsAppPayload(item.from, {
             type: 'image',
