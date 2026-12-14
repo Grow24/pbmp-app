@@ -193,6 +193,13 @@ export async function ensureSchema() {
     )
   `)
   await pool.query(`
+    CREATE TABLE IF NOT EXISTS whatsapp_openai_pipes (
+      sender VARCHAR(80) PRIMARY KEY,
+      account VARCHAR(180) NOT NULL,
+      connected_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `)
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS whatsapp_locations (
       sender VARCHAR(80) PRIMARY KEY,
       latitude DECIMAL(10,7) NOT NULL,

@@ -46,6 +46,13 @@ import {
   wantsStoredLocation,
 } from './whatsapp-location.js'
 import { configuredFlowId, flowMessage, wantsFlow } from './whatsapp-flow.js'
+import {
+  closeOpenAiPipe,
+  openAiPipeAccount,
+  openOpenAiPipe,
+  readOpenAiConnect,
+  wantsOpenAiDisconnect,
+} from './whatsapp-openai.js'
 
 function agentBySlug(slug) {
   const agents = catalogSnapshot().agents.filter((item) => item.isActive !== false)
@@ -1748,6 +1755,27 @@ export function registerAiRoutes(app) {
     res.json(rows.map(mapConversation))
   })
 
+  async function askCommonChat(sender) {
+    const thread = await listWhatsAppThread(pool, sender)
+    const history = thread
+      .filter((row) => row.text)
+      .slice(-16)
+      .map((row) => ({
+        role: row.direction === 'out' ? 'assistant' : 'user',
+        content: String(row.text).slice(0, 4000),
+      }))
+    const message = await completeOpenAi({
+      messages: [
+        {
+          role: 'system',
+          content: 'You are ChatGPT on the common OpenAI account, reached through a PBMP WhatsApp pipe. Answer the latest user message. Keep the reply suitable for WhatsApp. Do not invent stored PBMP business figures.',
+        },
+        ...history,
+      ],
+    })
+    return messageText(message.content).trim().slice(0, 4000)
+  }
+
   async function askAgent(message, threadId, userId) {
     const token = String(process.env.PBMP_AGENT_TOKEN || '').trim()
     const base = String(process.env.PBMP_AGENT_URL || 'http://127.0.0.1:8091').replace(/\/$/, '')
@@ -2079,6 +2107,63 @@ export function registerAiRoutes(app) {
         })
       } catch (error) {
         console.error('WhatsApp inbox could not store the incoming message', error?.message || error)
+      }
+      const connect = !chosen ? readOpenAiConnect(question) : null
+      if (connect || (!chosen && wantsOpenAiDisconnect(question))) {
+        let response = ''
+        if (connect && !connect.matched) {
+          response = 'This pipe opens only for the common ChatGPT account. The address in that message did not match.'
+        } else if (connect && !aiConfig().configured) {
+          response = 'The common ChatGPT account is not configured on this server, so the pipe was not opened.'
+        } else if (connect) {
+          await openOpenAiPipe(pool, sender, connect.account)
+          response = 'Connected. This WhatsApp chat is now piped to the common ChatGPT account. Send the next message and ChatGPT will answer. Send Disconnect from OpenAI to return to PBMP stored answers.'
+        } else {
+          const closed = await closeOpenAiPipe(pool, sender)
+          response = closed
+            ? 'Disconnected. WhatsApp is back on PBMP stored answers.'
+            : 'This WhatsApp chat is not connected to the common ChatGPT account.'
+        }
+        const sendResult = await sendWhatsAppText(item.from, response)
+        const sent = Boolean(sendResult.ok)
+        try {
+          await saveWhatsAppMessage(pool, {
+            sender,
+            direction: 'out',
+            text: response,
+            sent,
+          })
+        } catch (error) {
+          console.error('WhatsApp inbox could not store the OpenAI pipe reply', error?.message || error)
+        }
+        rememberWhatsAppMessage(item.id)
+        last = { handled: true, sent, sendError: sendResult.error || null, response }
+        continue
+      }
+      const piped = !item.unsupported && item.kind !== 'location' ? await openAiPipeAccount(pool, sender) : ''
+      if (piped && question) {
+        let response = ''
+        try {
+          response = await askCommonChat(sender)
+        } catch (error) {
+          console.error('WhatsApp ChatGPT pipe failed', error?.message || error)
+          response = 'The common ChatGPT account could not answer just now.'
+        }
+        const sendResult = response ? await sendWhatsAppText(item.from, response) : { ok: false, error: null }
+        const sent = Boolean(sendResult.ok)
+        try {
+          await saveWhatsAppMessage(pool, {
+            sender,
+            direction: 'out',
+            text: response,
+            sent,
+          })
+        } catch (error) {
+          console.error('WhatsApp inbox could not store the ChatGPT reply', error?.message || error)
+        }
+        rememberWhatsAppMessage(item.id)
+        last = { handled: true, sent, sendError: sendResult.error || null, response, piped: true }
+        continue
       }
       if (item.unsupported) {
         const response = 'PBMP reads a typed question. Send text, or choose a stored question.'
