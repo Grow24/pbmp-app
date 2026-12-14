@@ -200,6 +200,18 @@ export async function ensureSchema() {
     )
   `)
   await pool.query(`
+    CREATE TABLE IF NOT EXISTS openai_usage_events (
+      id BIGINT AUTO_INCREMENT PRIMARY KEY,
+      source VARCHAR(40) NOT NULL,
+      model VARCHAR(80) NOT NULL DEFAULT '',
+      prompt_tokens INT NOT NULL DEFAULT 0,
+      completion_tokens INT NOT NULL DEFAULT 0,
+      total_tokens INT NOT NULL DEFAULT 0,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_openai_usage_created (created_at)
+    )
+  `)
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS whatsapp_locations (
       sender VARCHAR(80) PRIMARY KEY,
       latitude DECIMAL(10,7) NOT NULL,

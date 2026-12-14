@@ -1,5 +1,8 @@
 /** Public stored-record pages. Figures come from MySQL rows only. */
 
+import { runtimeOverrides } from './catalog.js'
+import { pool } from './db.js'
+import { buildUsageSnapshot } from './openai-usage.js'
 import { getProject, getStoredProduct, listPayments, projectJson, searchStoredProducts } from './mcp-records.js'
 
 function escapeHtml(value) {
@@ -18,11 +21,14 @@ function page(title, body) {
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${escapeHtml(title)}</title>
   <style>
+    html, body { max-width: 100%; }
     body { margin: 0; font-family: Inter, ui-sans-serif, system-ui, sans-serif; background: #f5f7fa; color: #1f2937; }
-    main { max-width: 720px; margin: 0 auto; padding: 28px 18px 48px; }
+    main { box-sizing: border-box; width: 100%; max-width: 720px; margin: 0 auto; padding: 28px 18px 48px; }
     a { color: #1d4f86; }
     h1 { font-size: 22px; margin: 0 0 8px; }
+    h1, h2, p, li, dd { overflow-wrap: anywhere; }
     p, li { font-size: 15px; line-height: 1.5; }
+    .card { box-sizing: border-box; max-width: 100%; }
     .note { color: #52606d; }
     .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 12px; padding: 16px 18px; margin-top: 16px; }
     dt { color: #6b7280; font-size: 12px; margin-top: 10px; }
@@ -57,6 +63,7 @@ export function registerPublicPages(app) {
         <p><a href="/projects/alpha">Open stored project alpha</a></p>
         <p><a href="/payments/A-101">Open stored payment record A-101</a></p>
         <p><a href="https://payment.grow24.ai">Open PBMP subscription checkout</a></p>
+        <p><a href="/usage">Open token usage</a></p>
       </div>
       <div class="card">
         <h2>Stored products</h2>
@@ -64,8 +71,51 @@ export function registerPublicPages(app) {
       </div>
       <div class="card">
         <h2>WhatsApp</h2>
-        <p>Send a stored question, or choose a stored question from the menu. Help page, project page, and product search open these stored pages. Payment page and checkout open the PBMP subscription payment page. A successful checkout can move real money. Payment record opens the stored payment record.</p>
+        <p>Send a stored question, or choose a stored question from the menu. Help page, project page, and product search open these stored pages. Payment page and checkout open the PBMP subscription payment page. A successful checkout can move real money. Payment record opens the stored payment record. Send token usage or remaining balance to read the usage report.</p>
       </div>
+    `))
+  })
+
+  app.get('/usage', async (_req, res) => {
+    let snapshot = null
+    try {
+      snapshot = await buildUsageSnapshot(pool, process.env, runtimeOverrides().key)
+    } catch {
+      snapshot = null
+    }
+    if (!snapshot) {
+      return missing(res, 'Usage unavailable', 'Token usage could not be read just now.')
+    }
+    const recorded = (label, totals) => `
+      <div class="card">
+        <h2>${escapeHtml(label)}</h2>
+        <dl>
+          <dt>Requests</dt><dd>${escapeHtml(totals.requests)}</dd>
+          <dt>Input tokens</dt><dd>${escapeHtml(totals.promptTokens)}</dd>
+          <dt>Output tokens</dt><dd>${escapeHtml(totals.completionTokens)}</dd>
+          <dt>Total tokens</dt><dd>${escapeHtml(totals.totalTokens)}</dd>
+        </dl>
+      </div>`
+    const org = snapshot.organization?.ok && snapshot.organization.week
+      ? `${snapshot.organization.today
+           ? recorded('OpenAI organization today', snapshot.organization.today)
+           : '<div class="card"><p>OpenAI organization usage for today was not returned.</p></div>'}
+         ${recorded('OpenAI organization in the last 7 days', snapshot.organization.week)}
+         <div class="card"><p>${snapshot.organization.costWeek
+           ? `Organization cost in the last 7 days: ${escapeHtml(snapshot.organization.costWeek.amount)} ${escapeHtml(snapshot.organization.costWeek.currency)}.`
+           : 'Organization cost was not returned for the last 7 days.'}</p></div>`
+      : `<div class="card"><p>OpenAI organization usage was not returned. The chat key did not return that report, and an admin usage key is not set on this server.</p></div>`
+    const balance = snapshot.balance?.ok && snapshot.balance.available != null
+      ? `<div class="card"><h2>Remaining balance</h2><p>OpenAI returned ${escapeHtml(snapshot.balance.available)}.</p></div>`
+      : `<div class="card"><h2>Remaining balance</h2><p>Remaining balance was not returned by OpenAI. This page shows tokens and cost only when those figures are returned.</p></div>`
+    res.type('html').send(page('Token usage', `
+      <h1>Token usage</h1>
+      <p class="note">Counts are in UTC. PBMP recorded counts start from calls this server saved. Checked at ${escapeHtml(snapshot.checkedAt)}.</p>
+      ${recorded('PBMP recorded today', snapshot.recordedToday)}
+      ${recorded('PBMP recorded in the last 7 days', snapshot.recordedWeek)}
+      ${org}
+      ${balance}
+      <p><a href="/help">PBMP help</a></p>
     `))
   })
 

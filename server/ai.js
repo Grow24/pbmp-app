@@ -53,6 +53,7 @@ import {
   readOpenAiConnect,
   wantsOpenAiDisconnect,
 } from './whatsapp-openai.js'
+import { buildUsageSnapshot, formatUsageReply, recordUsage, usagePageUrl, wantsUsageReport } from './openai-usage.js'
 
 function agentBySlug(slug) {
   const agents = catalogSnapshot().agents.filter((item) => item.isActive !== false)
@@ -1350,7 +1351,7 @@ function messageText(content) {
   return ''
 }
 
-async function completeOpenAi({ messages, tools, signal }) {
+async function completeOpenAi({ messages, tools, signal, source = 'chat' }) {
   const config = aiConfig()
   const payload = { model: config.model, messages }
   if (tools?.length) payload.tools = tools
@@ -1368,6 +1369,11 @@ async function completeOpenAi({ messages, tools, signal }) {
     throw new Error(detail.slice(0, 400) || `Model request failed (${response.status})`)
   }
   const json = await response.json()
+  try {
+    await recordUsage(pool, source, config.model, json.usage)
+  } catch (error) {
+    console.error('OpenAI usage could not be recorded', error?.message || error)
+  }
   const message = json.choices?.[0]?.message
   if (!message) throw new Error('Model returned no message')
   return message
@@ -1384,6 +1390,7 @@ async function streamOpenAi({ messages, signal }) {
     body: JSON.stringify({
       model: config.model,
       stream: true,
+      stream_options: { include_usage: true },
       messages,
     }),
     signal: signal || AbortSignal.timeout(120000),
@@ -1436,6 +1443,7 @@ async function readOpenAiStream(body, onDelta) {
   const decoder = new TextDecoder()
   let buffer = ''
   let full = ''
+  let usage = null
   while (true) {
     const { done, value } = await reader.read()
     if (done) break
@@ -1449,6 +1457,7 @@ async function readOpenAiStream(body, onDelta) {
       if (!data || data === '[DONE]') continue
       try {
         const json = JSON.parse(data)
+        if (json.usage) usage = json.usage
         const piece = json.choices?.[0]?.delta?.content || ''
         if (piece) {
           full += piece
@@ -1459,7 +1468,7 @@ async function readOpenAiStream(body, onDelta) {
       }
     }
   }
-  return full
+  return { text: full, usage }
 }
 
 export { parseArtifacts }
@@ -1522,6 +1531,14 @@ export function registerAiRoutes(app) {
       model: config.model,
       provider: config.configured ? config.base : 'local-canvas',
     })
+  })
+
+  app.get('/api/ai/usage', async (_req, res) => {
+    try {
+      res.json(await buildUsageSnapshot(pool, process.env, aiConfig().key))
+    } catch (error) {
+      res.status(500).json({ error: error.message || 'Usage could not be read' })
+    }
   })
 
   app.get('/api/ai/workspace', async (req, res) => {
@@ -1765,6 +1782,7 @@ export function registerAiRoutes(app) {
         content: String(row.text).slice(0, 4000),
       }))
     const message = await completeOpenAi({
+      source: 'whatsapp-pipe',
       messages: [
         {
           role: 'system',
@@ -2138,6 +2156,41 @@ export function registerAiRoutes(app) {
         }
         rememberWhatsAppMessage(item.id)
         last = { handled: true, sent, sendError: sendResult.error || null, response }
+        continue
+      }
+      if (!chosen && wantsUsageReport(question)) {
+        let response = 'Token usage could not be read just now.'
+        try {
+          response = formatUsageReply(await buildUsageSnapshot(pool, process.env, aiConfig().key))
+        } catch (error) {
+          console.error('OpenAI usage could not be read', error?.message || error)
+        }
+        const sendResult = await sendWhatsAppText(item.from, response)
+        let sent = Boolean(sendResult.ok)
+        const linkResult = await sendWhatsAppPayload(item.from, {
+          type: 'interactive',
+          interactive: {
+            type: 'cta_url',
+            body: { text: 'Open the PBMP usage page.' },
+            action: {
+              name: 'cta_url',
+              parameters: { display_text: 'Open usage', url: usagePageUrl() },
+            },
+          },
+        })
+        sent = sent && Boolean(linkResult.ok)
+        try {
+          await saveWhatsAppMessage(pool, {
+            sender,
+            direction: 'out',
+            text: response,
+            sent,
+          })
+        } catch (error) {
+          console.error('WhatsApp inbox could not store the usage reply', error?.message || error)
+        }
+        rememberWhatsAppMessage(item.id)
+        last = { handled: true, sent, sendError: sendResult.error || linkResult.error || null, response }
         continue
       }
       const piped = !item.unsupported && item.kind !== 'location' ? await openAiPipeAccount(pool, sender) : ''
@@ -2652,10 +2705,15 @@ export function registerAiRoutes(app) {
           writeEvent(res, { type: 'path', path: infoPath })
         } else {
           const body = await streamOpenAi({ messages, signal: req.signal })
-          full = await readOpenAiStream(body, (piece) => {
-            full += ''
+          const streamed = await readOpenAiStream(body, (piece) => {
             writeEvent(res, { type: 'delta', text: piece })
           })
+          full = streamed.text
+          try {
+            await recordUsage(pool, 'chat-stream', config.model, streamed.usage)
+          } catch (error) {
+            console.error('OpenAI usage could not be recorded', error?.message || error)
+          }
         }
       } else {
         const connected = await activeMcpCount()
