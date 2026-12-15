@@ -23,6 +23,46 @@ test('a Meta text message is read without needing the phone token', () => {
   assert.deepEqual(items, [{ from: '919800000000', text: 'list projects', choice: '', kind: 'text', id: 'wamid.1' }])
 })
 
+test('audio and video keep media ids and are not marked unsupported before speech', () => {
+  const [audio] = readWhatsAppTexts({
+    entry: [{
+      changes: [{
+        value: {
+          messages: [{
+            from: '919800000000',
+            id: 'wamid.audio',
+            type: 'audio',
+            audio: { id: 'media-audio-1', mime_type: 'audio/ogg; codecs=opus', voice: true },
+          }],
+        },
+      }],
+    }],
+  })
+  assert.equal(audio.kind, 'audio')
+  assert.equal(audio.unsupported, false)
+  assert.equal(audio.media.id, 'media-audio-1')
+  assert.equal(audio.media.voice, true)
+
+  const [video] = readWhatsAppTexts({
+    entry: [{
+      changes: [{
+        value: {
+          messages: [{
+            from: '919800000000',
+            id: 'wamid.video',
+            type: 'video',
+            video: { id: 'media-video-1', mime_type: 'video/mp4', caption: 'list projects' },
+          }],
+        },
+      }],
+    }],
+  })
+  assert.equal(video.kind, 'video')
+  assert.equal(video.text, 'list projects')
+  assert.equal(video.unsupported, false)
+  assert.equal(video.media.id, 'media-video-1')
+})
+
 test('a delivery receipt is ignored', () => {
   assert.equal(isWhatsAppStatusOnly({
     entry: [{ changes: [{ value: { statuses: [{ id: 'wamid.1', status: 'delivered' }] } }] }],

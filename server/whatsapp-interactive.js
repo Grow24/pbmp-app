@@ -13,6 +13,10 @@ export const CHOICE_PHRASES = {
   dues_a101: 'show dues for unit A-101',
   rights: 'what are the member rights',
   obligations: 'what are the member obligations',
+  sample_voice: 'sample voice',
+  voice_reply: 'voice reply',
+  whatsapp_call: 'whatsapp call',
+  video_reply: 'video reply',
 }
 
 const PROJECT_SLUG = /^[A-Za-z0-9][A-Za-z0-9_-]{0,40}$/
@@ -539,7 +543,7 @@ export function menuMessages() {
       },
     },
     {
-      label: 'Menu list: project status, ticket T-1001, sales, quorum, dues, rights, obligations',
+      label: 'Menu list: project status, ticket T-1001, sales, quorum, dues, rights, obligations, sample voice, WhatsApp call',
       interactive: {
         type: 'list',
         body: { text: 'More stored questions.' },
@@ -557,6 +561,8 @@ export function menuMessages() {
                 { id: 'rights', title: 'Member rights', description: 'Stored bye-law rights' },
                 { id: 'obligations', title: 'Obligations', description: 'Stored bye-law duties' },
                 { id: 'share_location', title: 'Share location', description: 'Send the pin you share' },
+                { id: 'sample_voice', title: 'Sample voice', description: 'TTS sample voice note' },
+                { id: 'whatsapp_call', title: 'WhatsApp call', description: 'Calling is not available' },
               ],
             },
           ],

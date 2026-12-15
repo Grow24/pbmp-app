@@ -1,4 +1,5 @@
 import { choiceFromFlowReply } from './whatsapp-flow.js'
+import { mediaFromMessage } from './whatsapp-media.js'
 
 const seenMessages = new Map()
 const SEEN_LIMIT = 500
@@ -30,7 +31,14 @@ export function readWhatsAppTexts(body) {
             kind,
             id: String(msg.id || ''),
           }
-          if (MEDIA_KINDS.has(kind) && !text && !choice) row.unsupported = true
+          const media = mediaFromMessage(msg)
+          if (media) row.media = media
+          if (kind === 'audio' || kind === 'video') {
+            // Speech or a caption can turn this into a question after download.
+            row.unsupported = false
+          } else if (MEDIA_KINDS.has(kind) && !text && !choice) {
+            row.unsupported = true
+          }
           if (msg?.type === 'location') {
             row.location = {
               latitude: msg.location?.latitude,

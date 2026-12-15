@@ -54,6 +54,17 @@ import {
   wantsOpenAiDisconnect,
 } from './whatsapp-openai.js'
 import { buildUsageSnapshot, formatUsageReply, recordUsage, usagePageUrl, wantsUsageReport } from './openai-usage.js'
+import { downloadWhatsAppMedia } from './whatsapp-media.js'
+import {
+  callingUnavailableReply,
+  sampleVoiceScript,
+  synthesizeVoice,
+  transcribeAudio,
+  videoReplyUnavailableReply,
+  wantsCalling,
+  wantsVideoReply,
+  wantsVoiceReply,
+} from './whatsapp-speech.js'
 
 function agentBySlug(slug) {
   const agents = catalogSnapshot().agents.filter((item) => item.isActive !== false)
@@ -192,6 +203,9 @@ function aiConfig() {
     key,
     model,
     configured: Boolean(key),
+    ttsModel: envFirst('AI_TTS_MODEL') || 'tts-1',
+    ttsVoice: envFirst('AI_TTS_VOICE') || 'alloy',
+    transcribeModel: envFirst('AI_TRANSCRIBE_MODEL') || 'whisper-1',
   }
 }
 
@@ -1970,16 +1984,16 @@ export function registerAiRoutes(app) {
     })
   }
 
-  async function uploadWhatsAppImage(png, mime = 'image/png', filename = 'chart.png') {
+  async function uploadWhatsAppMedia(bytes, mime = 'image/png', filename = 'chart.png') {
     const token = String(process.env.WHATSAPP_TOKEN || '').trim()
     const phoneId = String(process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim()
-    if (!token || !phoneId || !png) {
-      return { ok: false, id: null, error: { code: null, type: 'config', message: 'missing_token_phone_or_image' } }
+    if (!token || !phoneId || !bytes) {
+      return { ok: false, id: null, error: { code: null, type: 'config', message: 'missing_token_phone_or_media' } }
     }
     const form = new FormData()
     form.set('messaging_product', 'whatsapp')
     form.set('type', mime)
-    form.set('file', new Blob([png], { type: mime }), filename)
+    form.set('file', new Blob([bytes], { type: mime }), filename)
     const upstream = await fetch(`https://graph.facebook.com/v21.0/${phoneId}/media`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}` },
@@ -1995,6 +2009,84 @@ export function registerAiRoutes(app) {
     }
     console.error('WhatsApp media upload failed', { status: upstream.status, phoneNumberId: phoneId, error })
     return { ok: false, id: null, error }
+  }
+
+  async function uploadWhatsAppImage(png, mime = 'image/png', filename = 'chart.png') {
+    return uploadWhatsAppMedia(png, mime, filename)
+  }
+
+  async function sendWhatsAppVoice(to, bytes) {
+    const uploaded = await uploadWhatsAppMedia(bytes, 'audio/ogg', 'reply.ogg')
+    if (!uploaded.ok) return uploaded
+    return sendWhatsAppPayload(to, {
+      type: 'audio',
+      audio: { id: uploaded.id, voice: true },
+    })
+  }
+
+  async function sendVoiceCopy(to, sender, text) {
+    try {
+      const spoken = await synthesizeVoice(text, aiConfig())
+      if (!spoken.ok) return { ok: false, error: { code: null, type: 'speech', message: spoken.error || 'tts_failed' } }
+      const sendResult = await sendWhatsAppVoice(to, spoken.bytes)
+      try {
+        await saveWhatsAppMessage(pool, {
+          sender,
+          direction: 'out',
+          text: `[voice] ${String(text || '').slice(0, 500)}`,
+          sent: Boolean(sendResult.ok),
+        })
+      } catch (error) {
+        console.error('WhatsApp inbox could not store the voice reply', error?.message || error)
+      }
+      return sendResult
+    } catch (error) {
+      console.error('WhatsApp voice reply failed', error?.message || error)
+      return { ok: false, error: { code: null, type: 'speech', message: error?.message || 'voice_failed' } }
+    }
+  }
+
+  async function resolveMediaQuestion(item) {
+    if (item.choice || !item.media || (item.kind !== 'audio' && item.kind !== 'video')) {
+      return { question: item.text || '', note: '', voiceIn: false }
+    }
+    if (item.text && item.kind === 'video') {
+      return { question: item.text, note: '', voiceIn: false }
+    }
+    if (!aiConfig().configured) {
+      return {
+        question: '',
+        note: item.kind === 'video'
+          ? 'PBMP received the video, but speech is not configured on this server, and no caption was found.'
+          : 'PBMP received the voice note, but speech is not configured on this server.',
+        voiceIn: item.kind === 'audio',
+      }
+    }
+    const downloaded = await downloadWhatsAppMedia(item.media.id)
+    if (!downloaded.ok) {
+      return {
+        question: '',
+        note: item.kind === 'video'
+          ? 'PBMP could not download that video just now.'
+          : 'PBMP could not download that voice note just now.',
+        voiceIn: item.kind === 'audio',
+      }
+    }
+    const heard = await transcribeAudio(downloaded.bytes, downloaded.mime || item.media.mime, aiConfig())
+    if (!heard.ok) {
+      return {
+        question: '',
+        note: item.kind === 'video'
+          ? 'PBMP downloaded the video but found no speech to turn into a question. Add a caption, or send a voice note.'
+          : 'PBMP downloaded the voice note but could not read the speech just now.',
+        voiceIn: item.kind === 'audio',
+      }
+    }
+    return {
+      question: heard.text,
+      note: item.kind === 'video' ? `Heard from video: ${heard.text}` : `Heard from voice note: ${heard.text}`,
+      voiceIn: true,
+    }
   }
 
   async function sendWhatsAppFollowUps(to, sender, body, question) {
@@ -2115,7 +2207,36 @@ export function registerAiRoutes(app) {
       }
       const sender = item.from.replace(/[^\w.+-]/g, '').slice(0, 80) || 'whatsapp'
       const chosen = phraseForChoice(item.choice)
-      const question = chosen || item.text
+      let question = chosen || item.text
+      let voiceIn = item.kind === 'audio'
+      if (!chosen && !question && (item.kind === 'audio' || item.kind === 'video') && item.media) {
+        const heard = await resolveMediaQuestion(item)
+        if (heard.question) question = heard.question
+        voiceIn = Boolean(heard.voiceIn) || voiceIn
+        if (!heard.question && heard.note) {
+          const sendResult = await sendWhatsAppText(item.from, heard.note)
+          const sent = Boolean(sendResult.ok)
+          try {
+            await saveWhatsAppMessage(pool, {
+              sender,
+              direction: 'in',
+              text: `[${item.kind}]`,
+              waMessageId: item.id,
+            })
+            await saveWhatsAppMessage(pool, {
+              sender,
+              direction: 'out',
+              text: heard.note,
+              sent,
+            })
+          } catch (error) {
+            console.error('WhatsApp inbox could not store the media note', error?.message || error)
+          }
+          rememberWhatsAppMessage(item.id)
+          last = { handled: true, sent, sendError: sendResult.error || null, response: heard.note }
+          continue
+        }
+      }
       try {
         await saveWhatsAppMessage(pool, {
           sender,
@@ -2125,6 +2246,54 @@ export function registerAiRoutes(app) {
         })
       } catch (error) {
         console.error('WhatsApp inbox could not store the incoming message', error?.message || error)
+      }
+      if (wantsCalling(question)) {
+        const response = callingUnavailableReply()
+        const sendResult = await sendWhatsAppText(item.from, response)
+        const sent = Boolean(sendResult.ok)
+        try {
+          await saveWhatsAppMessage(pool, { sender, direction: 'out', text: response, sent })
+        } catch (error) {
+          console.error('WhatsApp inbox could not store the calling reply', error?.message || error)
+        }
+        rememberWhatsAppMessage(item.id)
+        last = { handled: true, sent, sendError: sendResult.error || null, response }
+        continue
+      }
+      if (wantsVideoReply(question)) {
+        const response = videoReplyUnavailableReply()
+        const sendResult = await sendWhatsAppText(item.from, response)
+        const sent = Boolean(sendResult.ok)
+        try {
+          await saveWhatsAppMessage(pool, { sender, direction: 'out', text: response, sent })
+        } catch (error) {
+          console.error('WhatsApp inbox could not store the video-reply note', error?.message || error)
+        }
+        rememberWhatsAppMessage(item.id)
+        last = { handled: true, sent, sendError: sendResult.error || null, response }
+        continue
+      }
+      if (wantsVoiceReply(question)) {
+        const script = sampleVoiceScript()
+        const response = 'PBMP can reply with a voice note when speech is configured. This is a sample, not a live call.'
+        let sent = false
+        let sendError = null
+        const textResult = await sendWhatsAppText(item.from, response)
+        sent = Boolean(textResult.ok)
+        sendError = textResult.error || null
+        if (aiConfig().configured) {
+          const voiceResult = await sendVoiceCopy(item.from, sender, script)
+          sent = sent && Boolean(voiceResult.ok)
+          sendError = sendError || voiceResult.error || null
+        }
+        try {
+          await saveWhatsAppMessage(pool, { sender, direction: 'out', text: response, sent })
+        } catch (error) {
+          console.error('WhatsApp inbox could not store the voice-sample reply', error?.message || error)
+        }
+        rememberWhatsAppMessage(item.id)
+        last = { handled: true, sent, sendError, response }
+        continue
       }
       const connect = !chosen ? readOpenAiConnect(question) : null
       if (connect || (!chosen && wantsOpenAiDisconnect(question))) {
@@ -2203,7 +2372,13 @@ export function registerAiRoutes(app) {
           response = 'The common ChatGPT account could not answer just now.'
         }
         const sendResult = response ? await sendWhatsAppText(item.from, response) : { ok: false, error: null }
-        const sent = Boolean(sendResult.ok)
+        let sent = Boolean(sendResult.ok)
+        let sendError = sendResult.error || null
+        if (response && voiceIn && aiConfig().configured) {
+          const voiceResult = await sendVoiceCopy(item.from, sender, response)
+          sent = sent && Boolean(voiceResult.ok)
+          sendError = sendError || voiceResult.error || null
+        }
         try {
           await saveWhatsAppMessage(pool, {
             sender,
@@ -2215,11 +2390,13 @@ export function registerAiRoutes(app) {
           console.error('WhatsApp inbox could not store the ChatGPT reply', error?.message || error)
         }
         rememberWhatsAppMessage(item.id)
-        last = { handled: true, sent, sendError: sendResult.error || null, response, piped: true }
+        last = { handled: true, sent, sendError, response, piped: true }
         continue
       }
-      if (item.unsupported) {
-        const response = 'PBMP reads a typed question. Send text, or choose a stored question.'
+      if (item.unsupported || !question) {
+        const response = item.unsupported
+          ? 'PBMP reads a typed question. Send text, a voice note, or choose a stored question.'
+          : 'PBMP needs a typed question, a voice note, or a video with speech or a caption.'
         const sendResult = await sendWhatsAppText(item.from, response)
         let sent = Boolean(sendResult.ok)
         try {
@@ -2350,6 +2527,11 @@ export function registerAiRoutes(app) {
           const sendResult = await sendWhatsAppText(item.from, response)
           sent = Boolean(sendResult.ok)
           sendError = sendResult.error || null
+          if (voiceIn && aiConfig().configured) {
+            const voiceResult = await sendVoiceCopy(item.from, sender, response)
+            sent = sent && Boolean(voiceResult.ok)
+            sendError = sendError || voiceResult.error || null
+          }
         }
         if (record?.pin) {
           const pinResult = await sendWhatsAppPayload(item.from, locationMessage(record.pin))
@@ -2489,6 +2671,12 @@ export function registerAiRoutes(app) {
       const response = String(body.response || '')
       const sendResult = response ? await sendWhatsAppText(item.from, response) : { ok: false, error: null }
       let sent = Boolean(sendResult.ok)
+      let sendError = sendResult.error || null
+      if (response && voiceIn && aiConfig().configured) {
+        const voiceResult = await sendVoiceCopy(item.from, sender, response)
+        sent = sent && Boolean(voiceResult.ok)
+        sendError = sendError || voiceResult.error || null
+      }
       if (response) {
         try {
           await saveWhatsAppMessage(pool, {
@@ -2512,7 +2700,7 @@ export function registerAiRoutes(app) {
       last = {
         handled: Boolean(body.tool) || Boolean(response),
         sent,
-        sendError: sendResult.error || null,
+        sendError,
         agentId: body.agent_id || null,
         intention: body.intention || null,
         authorized: Boolean(body.authorized),
