@@ -224,6 +224,30 @@ export function sampleReceiptPng() {
   ], [176, 84, 52])
 }
 
+/** Preview of the PBMP workbench layout. The image itself is not clickable. */
+export function dashboardPreviewPng() {
+  const width = 720
+  const height = 420
+  const rgba = canvas(width, height, [245, 247, 250])
+  const ink = [32, 36, 40]
+  const muted = [82, 96, 110]
+  const sidebar = [31, 79, 134]
+  fillRect(rgba, width, height, 0, 0, width, 36, sidebar)
+  drawText(rgba, width, height, 'PBMP WORKBENCH PREVIEW', 20, 10, 2, [255, 255, 255])
+  fillRect(rgba, width, height, 0, 36, 180, height - 36, [226, 232, 240])
+  drawText(rgba, width, height, 'SLIDER', 24, 56, 2, ink)
+  drawText(rgba, width, height, 'MENU 1', 24, 108, 2, muted)
+  drawText(rgba, width, height, 'MENU 2', 24, 148, 2, muted)
+  drawText(rgba, width, height, 'MENU 3', 24, 188, 2, muted)
+  fillRect(rgba, width, height, 180, 36, width - 180, height - 36, [255, 255, 255])
+  drawText(rgba, width, height, 'CANVAS', 220, 72, 3, ink)
+  drawText(rgba, width, height, 'DEFAULT PAGE', 220, 130, 2, muted)
+  drawText(rgba, width, height, 'NOT CLICKABLE', 220, 180, 2, muted)
+  drawText(rgba, width, height, 'OPEN DASHBOARD', 220, 240, 2, sidebar)
+  drawText(rgba, width, height, 'FOR REAL CONTROL', 220, 280, 2, sidebar)
+  return encodePng(width, height, rgba)
+}
+
 function wrapLabel(text, width) {
   const words = String(text || '').toUpperCase().split(/\s+/).filter(Boolean)
   const lines = []

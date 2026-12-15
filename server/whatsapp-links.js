@@ -14,6 +14,7 @@ import {
   readStoredImage,
   searchStoredProducts,
 } from './mcp-records.js'
+import { dashboardPreviewPng } from './whatsapp-chart.js'
 import { readStoredPin } from './whatsapp-location.js'
 
 export const PUBLIC_HOST = 'https://www.pbmp.grow24.ai'
@@ -25,6 +26,10 @@ const IMAGE_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'store
 
 export function helpPageUrl() {
   return `${PUBLIC_HOST}/help`
+}
+
+export function dashboardPageUrl() {
+  return `${PUBLIC_HOST}/`
 }
 
 export function checkoutPageUrl() {
@@ -125,6 +130,18 @@ function wantsHelp(value) {
   return ['help', 'help page', 'open help', 'help link'].includes(value)
 }
 
+function wantsDashboard(value) {
+  return [
+    'dashboard',
+    'open dashboard',
+    'dashboard page',
+    'dashboard manager',
+    'open dashboard manager',
+    'workbench',
+    'open workbench',
+  ].includes(value)
+}
+
 function wantsPageIndex(value) {
   return ['page', 'pages', 'open page', 'open pages', 'stored pages'].includes(value)
 }
@@ -133,6 +150,7 @@ export function wantsStoredRecord(text) {
   const value = clean(text)
   return Boolean(
     wantsHelp(value)
+    || wantsDashboard(value)
     || wantsCheckoutPage(value)
     || wantsPageIndex(value)
     || productQuery(value) !== null
@@ -147,6 +165,7 @@ export function wantsStoredRecord(text) {
 async function storedPageRows() {
   const rows = [
     { id: 'page_help', title: 'Help page', description: 'PBMP help' },
+    { id: 'page_dashboard', title: 'Dashboard', description: 'PBMP workbench' },
     { id: 'page_checkout', title: 'Checkout', description: 'PBMP subscription checkout' },
   ]
   const listed = await listProjects(20, 0)
@@ -210,6 +229,17 @@ export async function storedRecordReply(text) {
     return {
       text: 'PBMP help is the stored workbench help page.',
       cta: cta('Open help page', 'Open the PBMP help page.', 'Open help', helpPageUrl()),
+    }
+  }
+
+  if (wantsDashboard(value)) {
+    return {
+      text: 'PBMP dashboard preview. This image is not clickable. Open the dashboard to control the left slider and canvas on the real PBMP workbench page.',
+      caption: 'PBMP dashboard preview. Sidebar and canvas show here as a preview only. Open the dashboard for real control.',
+      imageBytes: dashboardPreviewPng(),
+      imageMime: 'image/png',
+      imageName: 'dashboard-preview.png',
+      cta: cta('Open dashboard', 'Open the PBMP workbench dashboard.', 'Open dashboard', dashboardPageUrl()),
     }
   }
 

@@ -2356,8 +2356,13 @@ export function registerAiRoutes(app) {
           sent = sent && Boolean(pinResult.ok)
           sendError = sendError || pinResult.error || null
         }
-        if (record?.imagePath && fs.existsSync(record.imagePath)) {
-          const uploaded = await uploadWhatsAppImage(fs.readFileSync(record.imagePath))
+        if (record?.imageBytes || (record?.imagePath && fs.existsSync(record.imagePath))) {
+          const bytes = record.imageBytes || fs.readFileSync(record.imagePath)
+          const uploaded = await uploadWhatsAppImage(
+            bytes,
+            record.imageMime || 'image/png',
+            record.imageName || 'chart.png',
+          )
           const imageResult = uploaded.ok
             ? await sendWhatsAppPayload(item.from, {
               type: 'image',

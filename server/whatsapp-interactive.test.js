@@ -16,6 +16,7 @@ import { sampleImageCaption, sampleImageKind } from './whatsapp-sample.js'
 import { readStoredPin } from './whatsapp-location.js'
 import {
   checkoutPageUrl,
+  dashboardPageUrl,
   helpPageUrl,
   paymentPageUrl,
   productPageUrl,
@@ -352,6 +353,7 @@ test('sample image phrases send a labeled demo image, not a live photo', () => {
 
 test('stored record links use known public pages and do not invent a pin', async () => {
   assert.equal(helpPageUrl(), 'https://www.pbmp.grow24.ai/help')
+  assert.equal(dashboardPageUrl(), 'https://www.pbmp.grow24.ai/')
   assert.equal(checkoutPageUrl(), 'https://payment.grow24.ai')
   assert.equal(projectPageUrl('alpha'), 'https://www.pbmp.grow24.ai/projects/alpha')
   assert.equal(projectPageUrl('../etc'), '')
@@ -359,11 +361,15 @@ test('stored record links use known public pages and do not invent a pin', async
   assert.equal(paymentPageUrl('A-101'), 'https://www.pbmp.grow24.ai/payments/A-101')
   assert.equal(wantsStoredRecord('help page'), true)
   assert.equal(wantsStoredRecord('help'), true)
+  assert.equal(wantsStoredRecord('dashboard'), true)
+  assert.equal(wantsStoredRecord('open dashboard'), true)
+  assert.equal(wantsStoredRecord('dashboard manager'), true)
   assert.equal(wantsStoredRecord('page'), true)
   assert.equal(wantsStoredRecord('payment page'), true)
   assert.equal(wantsStoredRecord('open payment'), true)
   assert.equal(wantsStoredRecord('product search'), true)
   assert.equal(phraseForChoice('page_help'), 'help page')
+  assert.equal(phraseForChoice('page_dashboard'), 'dashboard page')
   assert.equal(phraseForChoice('page_checkout'), 'checkout')
   assert.equal(phraseForChoice('page_payment:A-101'), 'payment record A-101')
   assert.equal(wantsStoredRecord('checkout'), true)
@@ -374,10 +380,18 @@ test('stored record links use known public pages and do not invent a pin', async
   const help = await storedRecordReply('help')
   assert.equal(help.cta.interactive.action.parameters.url, 'https://www.pbmp.grow24.ai/help')
   assert.equal(help.cta.interactive.action.parameters.display_text, 'Open help')
+  const dashboard = await storedRecordReply('dashboard')
+  assert.match(dashboard.text, /not clickable/i)
+  assert.equal(dashboard.cta.interactive.action.parameters.url, 'https://www.pbmp.grow24.ai/')
+  assert.equal(dashboard.cta.interactive.action.parameters.display_text, 'Open dashboard')
+  assert.ok(Buffer.isBuffer(dashboard.imageBytes))
+  assert.equal(dashboard.imageBytes[0], 0x89)
+  assert.equal(dashboard.imageBytes[1], 0x50)
   const pages = await storedRecordReply('page')
   assert.equal(pages.list.interactive.type, 'list')
   assert.deepEqual(pages.list.interactive.action.sections[0].rows.map((row) => row.id), [
     'page_help',
+    'page_dashboard',
     'page_checkout',
     'page_project:alpha',
     'product:PBMP-CORE',

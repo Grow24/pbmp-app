@@ -58,7 +58,7 @@ export function registerPublicPages(app) {
       <h1>PBMP help</h1>
       <p class="note">This page lists real PBMP pages. Stored figures are demo records, not a live finance feed.</p>
       <div class="card">
-        <p><a href="/">Open the workbench</a></p>
+        <p><a href="/">Open the workbench dashboard</a></p>
         <p><a href="/admin">Open admin</a></p>
         <p><a href="/projects/alpha">Open stored project alpha</a></p>
         <p><a href="/payments/A-101">Open stored payment record A-101</a></p>
@@ -71,7 +71,7 @@ export function registerPublicPages(app) {
       </div>
       <div class="card">
         <h2>WhatsApp</h2>
-        <p>Send a stored question, or choose a stored question from the menu. Help page, project page, and product search open these stored pages. Payment page and checkout open the PBMP subscription payment page. A successful checkout can move real money. Payment record opens the stored payment record. Send token usage or remaining balance to read the usage report.</p>
+        <p>Send a stored question, or choose a stored question from the menu. Help page, project page, and product search open these stored pages. Send dashboard or open dashboard for a preview image and a button that opens the real workbench page. Payment page and checkout open the PBMP subscription payment page. A successful checkout can move real money. Payment record opens the stored payment record. Send token usage or remaining balance to read the usage report.</p>
       </div>
     `))
   })
