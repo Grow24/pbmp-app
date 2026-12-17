@@ -1,4 +1,5 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
+import { scheduleWacrmOutboundMirror } from './whatsapp-wacrm-outbound-mirror.js'
 
 export function inboxKeyConfigured(env = process.env) {
   return Boolean(String(env.WHATSAPP_INBOX_KEY || '').trim())
@@ -30,6 +31,13 @@ export async function saveWhatsAppMessage(pool, row) {
       row.sent == null ? null : row.sent ? 1 : 0,
     ],
   )
+  // Mirror PBMP outbound text into WACRM Inbox (store-only, no Graph re-send).
+  scheduleWacrmOutboundMirror({
+    sender,
+    direction,
+    text,
+    waMessageId: row.waMessageId,
+  })
 }
 
 export async function listWhatsAppThreads(pool) {
