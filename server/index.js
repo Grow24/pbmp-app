@@ -17,7 +17,15 @@ dotenv.config()
 const app = express()
 app.set('trust proxy', 1)
 app.use(cors())
-app.use(express.json({ limit: '12mb' }))
+app.use(express.json({
+  limit: '12mb',
+  verify: (req, _res, buf) => {
+    // Keep Meta's exact bytes so a WACRM forward can reuse X-Hub-Signature-256.
+    if (req.method === 'POST' && String(req.originalUrl || req.url || '').startsWith('/api/channels/whatsapp')) {
+      req.rawBody = Buffer.from(buf)
+    }
+  },
+}))
 
 const distDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist')
 

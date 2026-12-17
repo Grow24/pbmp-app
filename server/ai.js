@@ -65,6 +65,7 @@ import {
   wantsVideoReply,
   wantsVoiceReply,
 } from './whatsapp-speech.js'
+import { scheduleWhatsAppWebhookForward, shouldForwardWhatsAppWebhook } from './whatsapp-wacrm-forward.js'
 
 function agentBySlug(slug) {
   const agents = catalogSnapshot().agents.filter((item) => item.isActive !== false)
@@ -1932,7 +1933,13 @@ export function registerAiRoutes(app) {
   app.get('/api/channels/whatsapp/status', async (_req, res) => {
     const ready = whatsAppReady()
     const graph = await checkWhatsAppGraph()
-    res.json({ ...ready, graph })
+    res.json({
+      ...ready,
+      graph,
+      wacrmForward: {
+        configured: shouldForwardWhatsAppWebhook(),
+      },
+    })
   })
 
   app.get('/api/channels/whatsapp', (req, res) => {
@@ -2196,6 +2203,8 @@ export function registerAiRoutes(app) {
   }
 
   app.post('/api/channels/whatsapp', async (req, res) => {
+    // Copy Meta's inbound POST to WACRM (HTTP only). Does not Graph-send to the customer.
+    scheduleWhatsAppWebhookForward(req)
     if (isWhatsAppStatusOnly(req.body)) return res.json({ handled: false, ignored: 'status' })
     const items = readWhatsAppTexts(req.body).slice(0, 5)
     if (!items.length) return res.status(400).json({ error: 'Message is required' })
