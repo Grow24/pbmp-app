@@ -123,6 +123,9 @@ services:
       WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
       WHATSAPP_INBOX_KEY: ${WHATSAPP_INBOX_KEY:-}
       WHATSAPP_FLOW_ID: ${WHATSAPP_FLOW_ID:-}
+      # PBMP → WACRM inbox mirror (inbound webhook copy + outbound reply store)
+      WACRM_WEBHOOK_URL: ${WACRM_WEBHOOK_URL:-}
+      WACRM_MIRROR_SECRET: ${WACRM_MIRROR_SECRET:-}
     extra_hosts:
       - "host.containers.internal:host-gateway"
     expose:

@@ -69,8 +69,15 @@ export async function mirrorOutboundToWacrm(
 }
 
 export function scheduleWacrmOutboundMirror(row, env = process.env, fetchImpl = fetch) {
-  if (!shouldMirrorOutboundToWacrm(env)) return
   if (row?.direction !== 'out') return
+  if (!shouldMirrorOutboundToWacrm(env)) {
+    if (wacrmOutboundMirrorUrl(env) && !String(env.WACRM_MIRROR_SECRET || '').trim()) {
+      console.warn('WACRM outbound mirror skipped: WACRM_MIRROR_SECRET is not set in this container')
+    } else if (!wacrmOutboundMirrorUrl(env)) {
+      console.warn('WACRM outbound mirror skipped: WACRM_WEBHOOK_URL is not set in this container')
+    }
+    return
+  }
   void mirrorOutboundToWacrm(
     {
       phone: row.sender,
