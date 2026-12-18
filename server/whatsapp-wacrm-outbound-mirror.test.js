@@ -29,6 +29,13 @@ test('outbound mirror stays off without secret', () => {
     }),
     true,
   )
+  assert.equal(
+    shouldMirrorOutboundToWacrm({
+      WACRM_WEBHOOK_URL: 'https://wacrm.grow24.ai/api/whatsapp/webhook',
+      META_APP_SECRET: 'meta-app-secret',
+    }),
+    true,
+  )
 })
 
 test('outbound mirror posts phone+text with secret header', async () => {

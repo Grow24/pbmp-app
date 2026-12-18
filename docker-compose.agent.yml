@@ -126,6 +126,8 @@ services:
       # PBMP → WACRM inbox mirror (inbound webhook copy + outbound reply store)
       WACRM_WEBHOOK_URL: ${WACRM_WEBHOOK_URL:-}
       WACRM_MIRROR_SECRET: ${WACRM_MIRROR_SECRET:-}
+      # Fallback auth for outbound mirror when WACRM_MIRROR_SECRET is unset
+      META_APP_SECRET: ${META_APP_SECRET:-}
     extra_hosts:
       - "host.containers.internal:host-gateway"
     expose:

@@ -15,10 +15,18 @@ export function wacrmOutboundMirrorUrl(env = process.env) {
   return webhook.replace(/\/api\/whatsapp\/webhook\/?$/, '/api/whatsapp/mirror-outbound')
 }
 
-export function shouldMirrorOutboundToWacrm(env = process.env) {
-  return Boolean(
-    wacrmOutboundMirrorUrl(env) && String(env.WACRM_MIRROR_SECRET || '').trim(),
+function mirrorAuthSecret(env = process.env) {
+  return (
+    String(env.WACRM_MIRROR_SECRET || '').trim() ||
+    String(env.META_APP_SECRET || '')
+      .split(',')[0]
+      ?.trim() ||
+    ''
   )
+}
+
+export function shouldMirrorOutboundToWacrm(env = process.env) {
+  return Boolean(wacrmOutboundMirrorUrl(env) && mirrorAuthSecret(env))
 }
 
 export async function mirrorOutboundToWacrm(
@@ -27,7 +35,7 @@ export async function mirrorOutboundToWacrm(
   fetchImpl = fetch,
 ) {
   const url = wacrmOutboundMirrorUrl(env)
-  const secret = String(env.WACRM_MIRROR_SECRET || '').trim()
+  const secret = mirrorAuthSecret(env)
   const bodyText = String(text || '').trim()
   const digits = String(phone || '').replace(/\D/g, '')
   if (!url || !secret || !bodyText || !digits) {
@@ -71,8 +79,10 @@ export async function mirrorOutboundToWacrm(
 export function scheduleWacrmOutboundMirror(row, env = process.env, fetchImpl = fetch) {
   if (row?.direction !== 'out') return
   if (!shouldMirrorOutboundToWacrm(env)) {
-    if (wacrmOutboundMirrorUrl(env) && !String(env.WACRM_MIRROR_SECRET || '').trim()) {
-      console.warn('WACRM outbound mirror skipped: WACRM_MIRROR_SECRET is not set in this container')
+    if (wacrmOutboundMirrorUrl(env) && !mirrorAuthSecret(env)) {
+      console.warn(
+        'WACRM outbound mirror skipped: set WACRM_MIRROR_SECRET or META_APP_SECRET in pbmp-workbench',
+      )
     } else if (!wacrmOutboundMirrorUrl(env)) {
       console.warn('WACRM outbound mirror skipped: WACRM_WEBHOOK_URL is not set in this container')
     }
