@@ -28,6 +28,9 @@ dist-ssr
 src-tauri/target/
 src-tauri/gen/
 
+# Reference-only copy; do not publish with pbmp-app
+wa-crm/
+
 # Python agent services
 .venv/
 __pycache__/

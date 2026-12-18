@@ -522,7 +522,12 @@ export function followUpMessages(intention, result, question) {
 }
 
 export function wantsMenu(text) {
-  const value = String(text || '').trim().toLowerCase()
+  // Strip trailing punctuation so "Hello." / "Hi!" still open the menu once.
+  const value = String(text || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[!?.,…]+$/u, '')
+    .trim()
   return ['hello', 'hi', 'menu', 'start', 'options', 'namaste'].includes(value)
 }
 

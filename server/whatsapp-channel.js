@@ -121,6 +121,21 @@ export function rememberWhatsAppMessage(id, now = Date.now()) {
   }
 }
 
+/**
+ * Atomically mark a Meta wamid as in-flight/handled.
+ * Call this BEFORE slow Graph sends so Meta retries during processing
+ * do not deliver a second menu/reply.
+ * @returns {boolean} true if this process should handle the message
+ */
+export function claimWhatsAppMessage(id, now = Date.now()) {
+  const key = String(id || '').trim()
+  if (!key) return true
+  const at = seenMessages.get(key)
+  if (at && now - at <= SEEN_MS) return false
+  rememberWhatsAppMessage(key, now)
+  return true
+}
+
 export function whatsAppReady(env = process.env) {
   const present = {
     WHATSAPP_VERIFY_TOKEN: Boolean(String(env.WHATSAPP_VERIFY_TOKEN || '').trim()),

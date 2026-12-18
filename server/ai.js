@@ -23,7 +23,7 @@ import {
 } from './catalog.js'
 import { activeMcpCount, openMcpSession } from './mcp.js'
 import {
-  alreadyHandledWhatsAppMessage,
+  claimWhatsAppMessage,
   checkWhatsAppGraph,
   isWhatsAppStatusOnly,
   readWhatsAppTexts,
@@ -2208,12 +2208,23 @@ export function registerAiRoutes(app) {
     if (isWhatsAppStatusOnly(req.body)) return res.json({ handled: false, ignored: 'status' })
     const items = readWhatsAppTexts(req.body).slice(0, 5)
     if (!items.length) return res.status(400).json({ error: 'Message is required' })
-    let last = { handled: false }
+
+    // Claim wamids BEFORE slow Graph work, then ACK Meta immediately.
+    // Late remember() used to run after menu sends — Meta retries during
+    // that window delivered a second full reply.
+    const todo = []
     for (const item of items) {
-      if (alreadyHandledWhatsAppMessage(item.id)) {
-        last = { handled: true, duplicate: true, sent: false, response: '' }
-        continue
-      }
+      if (!claimWhatsAppMessage(item.id)) continue
+      todo.push(item)
+    }
+    if (!todo.length) {
+      return res.json({ handled: true, duplicate: true, sent: false, response: '' })
+    }
+    res.status(200).json({ accepted: true, queued: todo.length })
+
+    let last = { handled: false }
+    try {
+    for (const item of todo) {
       const sender = item.from.replace(/[^\w.+-]/g, '').slice(0, 80) || 'whatsapp'
       const chosen = phraseForChoice(item.choice)
       let question = chosen || item.text
@@ -2675,7 +2686,14 @@ export function registerAiRoutes(app) {
         continue
       }
       const asked = await askAgent(question, `whatsapp:${sender}`, sender)
-      if (asked.status !== 200) return res.status(asked.status).json(asked.body)
+      if (asked.status !== 200) {
+        console.error('WhatsApp agent request failed after Meta ack', {
+          status: asked.status,
+          senderSuffix: sender.slice(-4),
+        })
+        last = { handled: false, sent: false, agentError: asked.status }
+        continue
+      }
       const body = asked.body
       const response = String(body.response || '')
       const sendResult = response ? await sendWhatsAppText(item.from, response) : { ok: false, error: null }
@@ -2717,7 +2735,9 @@ export function registerAiRoutes(app) {
         response,
       }
     }
-    res.json(last)
+    } catch (error) {
+      console.error('WhatsApp webhook processing failed after Meta ack', error?.message || error)
+    }
   })
 
   app.post('/api/ai/chat', async (req, res) => {

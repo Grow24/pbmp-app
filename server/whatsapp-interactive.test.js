@@ -30,6 +30,8 @@ import { readFileSync } from 'node:fs'
 
 test('menu words open the stored question menu', () => {
   assert.equal(wantsMenu('Hello'), true)
+  assert.equal(wantsMenu('Hello.'), true)
+  assert.equal(wantsMenu('Hi!'), true)
   assert.equal(wantsMenu('help'), false)
   assert.equal(wantsMenu('list projects'), false)
 })

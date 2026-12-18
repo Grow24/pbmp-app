@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   alreadyHandledWhatsAppMessage,
+  claimWhatsAppMessage,
   checkWhatsAppGraph,
   isWhatsAppStatusOnly,
   readWhatsAppTexts,
@@ -73,6 +74,12 @@ test('the same Meta message is not handled twice', () => {
   assert.equal(alreadyHandledWhatsAppMessage('wamid.once'), false)
   rememberWhatsAppMessage('wamid.once')
   assert.equal(alreadyHandledWhatsAppMessage('wamid.once'), true)
+})
+
+test('claim marks a wamid before slow work so retries are dropped', () => {
+  assert.equal(claimWhatsAppMessage('wamid.claim-early'), true)
+  assert.equal(claimWhatsAppMessage('wamid.claim-early'), false)
+  assert.equal(alreadyHandledWhatsAppMessage('wamid.claim-early'), true)
 })
 
 test('verify accepts only the configured token', () => {
