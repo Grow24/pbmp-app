@@ -200,6 +200,15 @@ export async function ensureSchema() {
     )
   `)
   await pool.query(`
+    CREATE TABLE IF NOT EXISTS whatsapp_inbound_jobs (
+      wa_message_id VARCHAR(128) PRIMARY KEY,
+      item_json MEDIUMTEXT NOT NULL,
+      status VARCHAR(16) NOT NULL DEFAULT 'pending',
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    )
+  `)
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS openai_usage_events (
       id BIGINT AUTO_INCREMENT PRIMARY KEY,
       source VARCHAR(40) NOT NULL,

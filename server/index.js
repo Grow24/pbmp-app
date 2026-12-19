@@ -495,7 +495,7 @@ app.delete('/api/filters/:id', async (req, res) => {
   res.json({ ok: true })
 })
 
-registerAiRoutes(app)
+const whatsappRoutes = registerAiRoutes(app)
 registerMcpRoutes(app)
 registerPublicPages(app)
 
@@ -531,6 +531,9 @@ async function start() {
   await seedAiCatalog()
   app.listen(port, '0.0.0.0', () => {
     console.log(`PBMP API on http://0.0.0.0:${port}${seeded ? ' (seeded)' : ''}`)
+    whatsappRoutes.resumeWhatsAppJobs().catch((error) => {
+      console.error('WhatsApp pending jobs could not be resumed', error?.message || error)
+    })
   })
 }
 

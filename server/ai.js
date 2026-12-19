@@ -57,7 +57,8 @@ import {
   wantsOpenAiDisconnect,
 } from './whatsapp-openai.js'
 import { buildUsageSnapshot, formatUsageReply, recordUsage, usagePageUrl, wantsUsageReport } from './openai-usage.js'
-import { downloadWhatsAppMedia, isImageMime, isWhatsAppImageMedia } from './whatsapp-media.js'
+import { downloadWhatsAppMedia, isImageMime, isWhatsAppImageMedia, sniffImageMime } from './whatsapp-media.js'
+import { finishWhatsAppJob, listPendingWhatsAppJobs, saveWhatsAppJob } from './whatsapp-jobs.js'
 import {
   callingUnavailableReply,
   sampleVoiceScript,
@@ -2271,6 +2272,11 @@ export function registerAiRoutes(app) {
     const todo = []
     for (const item of items) {
       if (!claimWhatsAppMessage(item.id)) continue
+      try {
+        await saveWhatsAppJob(pool, item)
+      } catch (error) {
+        console.error('WhatsApp inbound job could not be stored', error?.message || error)
+      }
       todo.push(item)
     }
     if (!todo.length) {
@@ -2281,6 +2287,8 @@ export function registerAiRoutes(app) {
     let last = { handled: false }
     try {
     for (const item of todo) {
+      let keepPending = false
+      try {
       const sender = item.from.replace(/[^\w.+-]/g, '').slice(0, 80) || 'whatsapp'
       const chosen = phraseForChoice(item.choice)
       let question = chosen || item.text
@@ -2542,13 +2550,14 @@ export function registerAiRoutes(app) {
           let visionData = ''
           if (imageMedia) {
             const downloaded = await downloadWhatsAppMedia(item.media.id)
-            const mime = downloaded.mime || item.media.mime
+            const sniffed = downloaded.ok ? sniffImageMime(downloaded.bytes) : ''
+            const mime = sniffed || downloaded.mime || item.media.mime
             if (!downloaded.ok) {
               response = 'PBMP could not download that image for ChatGPT just now.'
-            } else if (!isImageMime(mime) && item.kind !== 'image') {
+            } else if (!sniffed && !isImageMime(mime) && item.kind !== 'image') {
               response = 'PBMP could not read that image file for ChatGPT just now.'
             } else {
-              visionData = imageDataUrl(downloaded.bytes, isImageMime(mime) ? mime : (item.media.mime || 'image/jpeg'))
+              visionData = imageDataUrl(downloaded.bytes, sniffed || (isImageMime(mime) ? mime : (item.media.mime || 'image/jpeg')))
             }
           }
           if (!response) response = await askCommonChat(sender, visionData)
@@ -2927,11 +2936,78 @@ export function registerAiRoutes(app) {
         tool: body.tool || null,
         response,
       }
+      } catch (error) {
+        console.error('WhatsApp webhook item failed after Meta ack', error?.message || error)
+        try {
+          const failSend = await sendWhatsAppText(item.from, 'PBMP could not answer that message just now.')
+          if (!failSend.ok) keepPending = true
+        } catch (sendError) {
+          keepPending = true
+          console.error('WhatsApp failure reply could not be sent', sendError?.message || sendError)
+        }
+      } finally {
+        if (!keepPending) {
+          try {
+            await finishWhatsAppJob(pool, item.id)
+          } catch (error) {
+            console.error('WhatsApp inbound job could not be marked done', error?.message || error)
+          }
+        }
+      }
     }
     } catch (error) {
       console.error('WhatsApp webhook processing failed after Meta ack', error?.message || error)
     }
   })
+
+  async function resumeWhatsAppJobs() {
+    let pending = []
+    try {
+      pending = await listPendingWhatsAppJobs(pool)
+    } catch (error) {
+      console.error('WhatsApp pending jobs could not be read', error?.message || error)
+      return { resumed: 0 }
+    }
+    let resumed = 0
+    for (const item of pending) {
+      if (!item?.id || !claimWhatsAppMessage(item.id)) continue
+      try {
+        const sender = String(item.from || '').replace(/[^\w.+-]/g, '').slice(0, 80) || 'whatsapp'
+        const question = String(item.text || '').trim()
+        const imageMedia = isWhatsAppImageMedia(item)
+        const piped = await openAiPipeAccount(pool, sender)
+        let response = ''
+        if (piped && (question || imageMedia)) {
+          let visionData = ''
+          if (imageMedia) {
+            const downloaded = await downloadWhatsAppMedia(item.media.id)
+            const sniffed = downloaded.ok ? sniffImageMime(downloaded.bytes) : ''
+            const mime = sniffed || downloaded.mime || item.media?.mime || ''
+            if (!downloaded.ok) {
+              response = 'PBMP could not download that image for ChatGPT just now. Send the image again.'
+            } else if (!sniffed && !isImageMime(mime) && item.kind !== 'image') {
+              response = 'PBMP could not read that image file for ChatGPT just now. Send the image again.'
+            } else {
+              visionData = imageDataUrl(downloaded.bytes, sniffed || (isImageMime(mime) ? mime : 'image/jpeg'))
+            }
+          }
+          if (!response) response = await askCommonChat(sender, visionData)
+        } else if (question) {
+          const asked = await askAgent(question, `whatsapp:${sender}`, sender)
+          response = asked.status === 200 ? String(asked.body?.response || '') : ''
+        }
+        if (!response) response = 'PBMP could not answer that message just now. Send it again.'
+        const sendResult = await sendWhatsAppText(item.from, response)
+        if (sendResult.ok) {
+          await finishWhatsAppJob(pool, item.id)
+          resumed += 1
+        }
+      } catch (error) {
+        console.error('WhatsApp pending job could not be resumed', error?.message || error)
+      }
+    }
+    return { resumed }
+  }
 
   app.post('/api/ai/chat', async (req, res) => {
     const {
@@ -3245,4 +3321,6 @@ export function registerAiRoutes(app) {
     await pool.query('DELETE FROM content_items WHERE id = ? AND block_type = ?', [contentId, 'ai_artifact'])
     res.json({ ok: true, contentId })
   })
+
+  return { resumeWhatsAppJobs }
 }

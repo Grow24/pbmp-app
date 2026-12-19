@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mediaFromMessage, downloadWhatsAppMedia, isWhatsAppImageMedia } from './whatsapp-media.js'
+import { mediaFromMessage, downloadWhatsAppMedia, isWhatsAppImageMedia, sniffImageMime } from './whatsapp-media.js'
 import { readWhatsAppTexts } from './whatsapp-channel.js'
 
 test('a jpeg sent as a WhatsApp document is still an image question', () => {
@@ -31,6 +31,11 @@ test('a jpeg sent as a WhatsApp document is still an image question', () => {
     kind: 'document',
     media: { id: 'media-pdf', mime: 'application/pdf', kind: 'document' },
   }), false)
+  assert.equal(isWhatsAppImageMedia({
+    kind: 'document',
+    media: { id: 'media-jpeg-name', mime: '', filename: 'WhatsApp Image 2026-12-19 at 10.01.25 PM.jpeg', kind: 'document' },
+  }), true)
+  assert.equal(sniffImageMime(Buffer.from([0xff, 0xd8, 0xff, 0xe0])), 'image/jpeg')
 })
 
 test('an audio webhook keeps the media id without returning the token', () => {
@@ -41,6 +46,7 @@ test('an audio webhook keeps the media id without returning the token', () => {
   assert.deepEqual(media, {
     id: 'media-99',
     mime: 'audio/ogg',
+    filename: '',
     kind: 'audio',
     voice: true,
   })
