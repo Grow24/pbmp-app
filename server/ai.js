@@ -2061,6 +2061,17 @@ export function registerAiRoutes(app) {
     return downloadWhatsAppMedia(item?.media?.id, process.env, fetch, { url: item?.media?.url })
   }
 
+  function withTimeout(promise, ms, message) {
+    let timer
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(message)), ms)
+    })
+    return Promise.race([promise, timeout]).finally(() => {
+      clearTimeout(timer)
+      Promise.resolve(promise).catch(() => {})
+    })
+  }
+
   const whatsappInFlight = new Map()
 
   function markWhatsAppInFlight(id) {
@@ -2595,7 +2606,7 @@ export function registerAiRoutes(app) {
           let visionData = ''
           let downloaded = null
           if (item.media?.id && (imageMedia || item.kind === 'document' || item.kind === 'image')) {
-            downloaded = await downloadItemMedia(item)
+            downloaded = await withTimeout(downloadItemMedia(item), 70000, 'image_download_timeout')
             const sniffed = downloaded.ok ? sniffImageMime(downloaded.bytes) : ''
             if (sniffed) imageMedia = true
             const mime = sniffed || downloaded.mime || item.media.mime
@@ -2607,7 +2618,7 @@ export function registerAiRoutes(app) {
               visionData = imageDataUrl(downloaded.bytes, sniffed || (isImageMime(mime) ? mime : (item.media.mime || 'image/jpeg')))
             }
           }
-          if (!response) response = await askCommonChat(sender, visionData)
+          if (!response) response = await withTimeout(askCommonChat(sender, visionData), 90000, 'image_chat_timeout')
           if (!response) response = 'ChatGPT did not return an answer just now. Send the image again.'
           const imagePrompt = readGeneratedImagePrompt(response) || (wantsGeneratedImage(question) ? question : '')
           if (imagePrompt) {
@@ -3032,8 +3043,6 @@ export function registerAiRoutes(app) {
     let resumed = 0
     for (const item of pending) {
       if (!item?.id || whatsappJobInFlight(item.id)) continue
-      const created = item.jobCreatedAt ? new Date(item.jobCreatedAt).getTime() : 0
-      if (created && Date.now() - created < 15000) continue
       markWhatsAppInFlight(item.id)
       try {
         const sender = String(item.from || '').replace(/[^\w.+-]/g, '').slice(0, 80) || 'whatsapp'
@@ -3045,7 +3054,7 @@ export function registerAiRoutes(app) {
           if (piped && (question || imageMedia || item.kind === 'document')) {
             let visionData = ''
             if (item.media?.id && (imageMedia || item.kind === 'document' || item.kind === 'image')) {
-              const downloaded = await downloadItemMedia(item)
+              const downloaded = await withTimeout(downloadItemMedia(item), 70000, 'image_download_timeout')
               const sniffed = downloaded.ok ? sniffImageMime(downloaded.bytes) : ''
               if (sniffed) imageMedia = true
               const mime = sniffed || downloaded.mime || item.media?.mime || ''
@@ -3057,7 +3066,7 @@ export function registerAiRoutes(app) {
                 visionData = imageDataUrl(downloaded.bytes, sniffed || (isImageMime(mime) ? mime : 'image/jpeg'))
               }
             }
-            if (!response) response = await askCommonChat(sender, visionData)
+            if (!response) response = await withTimeout(askCommonChat(sender, visionData), 90000, 'image_chat_timeout')
           } else if (question) {
             const asked = await askAgent(question, `whatsapp:${sender}`, sender)
             response = asked.status === 200 ? String(asked.body?.response || '') : ''

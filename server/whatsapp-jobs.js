@@ -34,13 +34,25 @@ export async function finishWhatsAppJob(pool, id) {
 }
 
 export async function listPendingWhatsAppJobs(pool) {
-  const [rows] = await pool.query(
-    `SELECT item_json, reply_text, created_at
-     FROM whatsapp_inbound_jobs
-     WHERE status <> 'done'
-     ORDER BY created_at ASC
-     LIMIT 20`,
-  )
+  let rows
+  try {
+    ;[rows] = await pool.query(
+      `SELECT item_json, reply_text, created_at
+       FROM whatsapp_inbound_jobs
+       WHERE status <> 'done'
+       ORDER BY created_at ASC
+       LIMIT 20`,
+    )
+  } catch (error) {
+    if (error?.code !== 'ER_BAD_FIELD_ERROR') throw error
+    ;[rows] = await pool.query(
+      `SELECT item_json, created_at
+       FROM whatsapp_inbound_jobs
+       WHERE status <> 'done'
+       ORDER BY created_at ASC
+       LIMIT 20`,
+    )
+  }
   const items = []
   for (const row of rows) {
     try {
