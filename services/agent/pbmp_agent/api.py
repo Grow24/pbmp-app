@@ -94,7 +94,7 @@ setup_telemetry(app)
 
 
 class IntentionRequest(BaseModel):
-    message: str = Field(min_length=1, max_length=4000)
+    message: str = Field(min_length=1, max_length=16000)
     user_id: str
     society_id: str
     thread_id: str | None = None

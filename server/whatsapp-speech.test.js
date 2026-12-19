@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   callingUnavailableReply,
+  prepareAudioChunks,
   sampleVoiceScript,
   synthesizeVoice,
   transcribeAudio,
@@ -36,7 +37,8 @@ test('transcription and voice synthesis use the configured speech endpoints', as
     }
     throw new Error(`unexpected url ${url}`)
   }
-  const heard = await transcribeAudio(Buffer.from([1]), 'audio/ogg', config, fakeFetch)
+  const keepOriginal = async (bytes, mime) => [{ bytes, mime, filename: 'note.ogg' }]
+  const heard = await transcribeAudio(Buffer.from([1]), 'audio/ogg', config, fakeFetch, keepOriginal)
   assert.equal(heard.ok, true)
   assert.equal(heard.text, 'list projects')
   const spoken = await synthesizeVoice(sampleVoiceScript(), config, fakeFetch)
@@ -45,4 +47,34 @@ test('transcription and voice synthesis use the configured speech endpoints', as
   assert.deepEqual([...spoken.bytes], [9, 8, 7])
   assert.equal(JSON.stringify(heard).includes('secret-key'), false)
   assert.equal(JSON.stringify(spoken).includes('secret-key'), false)
+})
+
+test('a long voice note is transcribed in every chunk, not only the first minute', async () => {
+  const config = { configured: true, key: 'secret-key', base: 'https://api.example.test/v1', transcribeModel: 'whisper-1' }
+  const seen = []
+  const fakeFetch = async (url, options = {}) => {
+    assert.equal(String(url).endsWith('/audio/transcriptions'), true)
+    const file = options.body.get('file')
+    seen.push(file.name || file.filename || '')
+    const index = seen.length
+    return { ok: true, json: async () => ({ text: `part ${index} of the two minute note` }) }
+  }
+  const twoChunks = async () => [
+    { bytes: Buffer.from([1]), mime: 'audio/wav', filename: 'chunk_000.wav' },
+    { bytes: Buffer.from([2]), mime: 'audio/wav', filename: 'chunk_001.wav' },
+    { bytes: Buffer.from([3]), mime: 'audio/wav', filename: 'chunk_002.wav' },
+  ]
+  const heard = await transcribeAudio(Buffer.from([9, 9, 9]), 'audio/ogg', config, fakeFetch, twoChunks)
+  assert.equal(heard.ok, true)
+  assert.equal(seen.length, 3)
+  assert.equal(heard.text, 'part 1 of the two minute note part 2 of the two minute note part 3 of the two minute note')
+})
+
+test('audio prep keeps the original note when ffmpeg is not installed', async () => {
+  const chunks = await prepareAudioChunks(Buffer.from([1, 2, 3]), 'audio/ogg; codecs=opus', {
+    commandExists: async () => false,
+  })
+  assert.equal(chunks.length, 1)
+  assert.equal(chunks[0].filename, 'note.ogg')
+  assert.deepEqual([...chunks[0].bytes], [1, 2, 3])
 })
