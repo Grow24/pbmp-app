@@ -26,6 +26,7 @@ test('a jpeg sent as a WhatsApp document is still an image question', () => {
   assert.equal(item.kind, 'document')
   assert.equal(item.text, 'what is in this image?')
   assert.equal(item.media.id, 'media-jpeg')
+  assert.equal(item.media.filename, 'WhatsApp Image 2026-12-19 at 10.01.25 PM.jpeg')
   assert.equal(isWhatsAppImageMedia(item), true)
   assert.equal(isWhatsAppImageMedia({
     kind: 'document',
@@ -43,10 +44,11 @@ test('an audio webhook keeps the media id without returning the token', () => {
     type: 'audio',
     audio: { id: 'media-99', mime_type: 'audio/ogg', voice: true },
   })
-  assert.deepEqual(media, {
+    assert.deepEqual(media, {
     id: 'media-99',
     mime: 'audio/ogg',
     filename: '',
+    url: '',
     kind: 'audio',
     voice: true,
   })
@@ -78,5 +80,28 @@ test('media download uses the Graph lookup then fetches the short-lived url', as
   assert.equal(calls[0].url.includes('media-77'), true)
   assert.equal(calls[0].url.includes('phone_number_id=123'), true)
   assert.equal(calls[1].url, 'https://example.test/file.ogg')
+  assert.equal(JSON.stringify(result).includes('secret-token'), false)
+})
+
+test('media download uses the webhook url when the media id lookup fails', async () => {
+  const calls = []
+  const fakeFetch = async (url) => {
+    calls.push(String(url))
+    if (String(url).includes('/media-88')) {
+      return { ok: false, status: 404, json: async () => ({ error: { message: 'missing' } }) }
+    }
+    return {
+      ok: true,
+      headers: { get: () => 'image/jpeg' },
+      arrayBuffer: async () => Uint8Array.from([0xff, 0xd8, 0xff, 0xe0]).buffer,
+    }
+  }
+  const result = await downloadWhatsAppMedia('media-88', {
+    WHATSAPP_TOKEN: 'secret-token',
+    WHATSAPP_PHONE_NUMBER_ID: '123',
+  }, fakeFetch, { url: 'https://example.test/webhook.jpeg' })
+  assert.equal(result.ok, true)
+  assert.equal(result.mime, 'image/jpeg')
+  assert.equal(calls.at(-1), 'https://example.test/webhook.jpeg')
   assert.equal(JSON.stringify(result).includes('secret-token'), false)
 })

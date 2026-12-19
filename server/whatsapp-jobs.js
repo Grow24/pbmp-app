@@ -12,6 +12,17 @@ export async function saveWhatsAppJob(pool, item) {
   return true
 }
 
+export async function saveWhatsAppJobReply(pool, id, reply) {
+  const key = String(id || '').trim()
+  const text = String(reply || '').trim()
+  if (!key || !text) return false
+  await pool.query(
+    `UPDATE whatsapp_inbound_jobs SET reply_text = ? WHERE wa_message_id = ?`,
+    [text.slice(0, 4000), key.slice(0, 128)],
+  )
+  return true
+}
+
 export async function finishWhatsAppJob(pool, id) {
   const key = String(id || '').trim()
   if (!key) return false
@@ -24,7 +35,7 @@ export async function finishWhatsAppJob(pool, id) {
 
 export async function listPendingWhatsAppJobs(pool) {
   const [rows] = await pool.query(
-    `SELECT item_json
+    `SELECT item_json, reply_text, created_at
      FROM whatsapp_inbound_jobs
      WHERE status <> 'done'
      ORDER BY created_at ASC
@@ -34,7 +45,11 @@ export async function listPendingWhatsAppJobs(pool) {
   for (const row of rows) {
     try {
       const item = JSON.parse(row.item_json)
-      if (item && typeof item === 'object') items.push(item)
+      if (item && typeof item === 'object') {
+        item.replyText = String(row.reply_text || '')
+        item.jobCreatedAt = row.created_at
+        items.push(item)
+      }
     } catch {
       // A damaged row cannot be answered. Leave it pending for inspection.
     }

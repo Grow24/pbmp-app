@@ -204,6 +204,7 @@ export async function ensureSchema() {
       wa_message_id VARCHAR(128) PRIMARY KEY,
       item_json MEDIUMTEXT NOT NULL,
       status VARCHAR(16) NOT NULL DEFAULT 'pending',
+      reply_text MEDIUMTEXT NULL,
       created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
       updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
     )
@@ -282,6 +283,7 @@ export async function ensureSchema() {
   await addColumn('ai_conversations', 'subtab_slug', "subtab_slug VARCHAR(64) NOT NULL DEFAULT ''")
   await addColumn('ai_conversations', 'agent_slug', "agent_slug VARCHAR(64) NOT NULL DEFAULT 'general'")
   await addColumn('ai_messages', 'trace_json', 'trace_json JSON NULL')
+  await addColumn('whatsapp_inbound_jobs', 'reply_text', 'reply_text MEDIUMTEXT NULL')
 
   await pool.query(`
     CREATE TABLE IF NOT EXISTS ai_skills (

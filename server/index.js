@@ -513,6 +513,10 @@ app.use((error, _req, res, _next) => {
   res.status(500).json({ error: error.message || 'Server error' })
 })
 
+process.on('unhandledRejection', (error) => {
+  console.error('Unhandled rejection', error?.message || error)
+})
+
 const port = Number(process.env.PORT || 5174)
 
 async function start() {
@@ -531,9 +535,13 @@ async function start() {
   await seedAiCatalog()
   app.listen(port, '0.0.0.0', () => {
     console.log(`PBMP API on http://0.0.0.0:${port}${seeded ? ' (seeded)' : ''}`)
-    whatsappRoutes.resumeWhatsAppJobs().catch((error) => {
-      console.error('WhatsApp pending jobs could not be resumed', error?.message || error)
-    })
+    const resumeWhatsAppJobs = () => {
+      whatsappRoutes.resumeWhatsAppJobs().catch((error) => {
+        console.error('WhatsApp pending jobs could not be resumed', error?.message || error)
+      })
+    }
+    resumeWhatsAppJobs()
+    setInterval(resumeWhatsAppJobs, 20000)
   })
 }
 

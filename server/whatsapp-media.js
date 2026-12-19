@@ -44,53 +44,68 @@ export function mediaFromMessage(msg) {
     id,
     mime: String(block.mime_type || block.mimeType || '').trim(),
     filename: String(block.filename || '').trim(),
+    url: String(block.url || '').trim(),
     kind,
     voice: Boolean(block.voice),
   }
 }
 
-export async function downloadWhatsAppMedia(mediaId, env = process.env, fetchImpl = fetch) {
+async function fetchWhatsAppMediaUrl(url, token, fetchImpl) {
+  const file = await fetchImpl(String(url), {
+    headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(60000),
+  })
+  if (!file.ok) {
+    return {
+      ok: false,
+      bytes: null,
+      mime: '',
+      error: { code: file.status, type: 'download', message: 'media_download_failed' },
+    }
+  }
+  const bytes = Buffer.from(await file.arrayBuffer())
+  const mime = String(file.headers.get('content-type') || '').split(';')[0].trim()
+  return { ok: true, bytes, mime, error: null }
+}
+
+export async function downloadWhatsAppMedia(mediaId, env = process.env, fetchImpl = fetch, extra = {}) {
   const token = String(env.WHATSAPP_TOKEN || '').trim()
   const phoneId = String(env.WHATSAPP_PHONE_NUMBER_ID || '').trim()
   const id = String(mediaId || '').trim()
-  if (!token || !id) {
+  const fallbackUrl = String(extra?.url || '').trim()
+  if (!token || (!id && !fallbackUrl)) {
     return { ok: false, bytes: null, mime: '', error: { code: null, type: 'config', message: 'missing_token_or_media_id' } }
   }
   try {
-    const query = phoneId ? `?phone_number_id=${encodeURIComponent(phoneId)}` : ''
-    const meta = await fetchImpl(`https://graph.facebook.com/v21.0/${encodeURIComponent(id)}${query}`, {
-      headers: { Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(20000),
-    })
-    const info = await meta.json().catch(() => ({}))
-    if (!meta.ok || !info.url) {
-      const err = info?.error || {}
-      return {
-        ok: false,
-        bytes: null,
-        mime: '',
-        error: {
-          code: err.code || meta.status,
-          type: err.type || null,
-          message: String(err.message || meta.statusText || 'media_lookup_failed').slice(0, 300),
-        },
+    if (id) {
+      const query = phoneId ? `?phone_number_id=${encodeURIComponent(phoneId)}` : ''
+      const meta = await fetchImpl(`https://graph.facebook.com/v21.0/${encodeURIComponent(id)}${query}`, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(20000),
+      })
+      const info = await meta.json().catch(() => ({}))
+      if (meta.ok && info.url) {
+        const downloaded = await fetchWhatsAppMediaUrl(info.url, token, fetchImpl)
+        if (downloaded.ok) {
+          const mime = String(info.mime_type || downloaded.mime || '').split(';')[0].trim()
+          return { ok: true, bytes: downloaded.bytes, mime, error: null }
+        }
+        if (!fallbackUrl) return downloaded
+      } else if (!fallbackUrl) {
+        const err = info?.error || {}
+        return {
+          ok: false,
+          bytes: null,
+          mime: '',
+          error: {
+            code: err.code || meta.status,
+            type: err.type || null,
+            message: String(err.message || meta.statusText || 'media_lookup_failed').slice(0, 300),
+          },
+        }
       }
     }
-    const file = await fetchImpl(String(info.url), {
-      headers: { Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(60000),
-    })
-    if (!file.ok) {
-      return {
-        ok: false,
-        bytes: null,
-        mime: '',
-        error: { code: file.status, type: 'download', message: 'media_download_failed' },
-      }
-    }
-    const bytes = Buffer.from(await file.arrayBuffer())
-    const mime = String(info.mime_type || file.headers.get('content-type') || '').split(';')[0].trim()
-    return { ok: true, bytes, mime, error: null }
+    return await fetchWhatsAppMediaUrl(fallbackUrl, token, fetchImpl)
   } catch (error) {
     return {
       ok: false,
