@@ -1,6 +1,37 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mediaFromMessage, downloadWhatsAppMedia } from './whatsapp-media.js'
+import { mediaFromMessage, downloadWhatsAppMedia, isWhatsAppImageMedia } from './whatsapp-media.js'
+import { readWhatsAppTexts } from './whatsapp-channel.js'
+
+test('a jpeg sent as a WhatsApp document is still an image question', () => {
+  const [item] = readWhatsAppTexts({
+    entry: [{
+      changes: [{
+        value: {
+          messages: [{
+            from: '919800000000',
+            id: 'wamid.docimg',
+            type: 'document',
+            document: {
+              id: 'media-jpeg',
+              mime_type: 'image/jpeg',
+              filename: 'WhatsApp Image 2026-12-19 at 10.01.25 PM.jpeg',
+              caption: 'what is in this image?',
+            },
+          }],
+        },
+      }],
+    }],
+  })
+  assert.equal(item.kind, 'document')
+  assert.equal(item.text, 'what is in this image?')
+  assert.equal(item.media.id, 'media-jpeg')
+  assert.equal(isWhatsAppImageMedia(item), true)
+  assert.equal(isWhatsAppImageMedia({
+    kind: 'document',
+    media: { id: 'media-pdf', mime: 'application/pdf', kind: 'document' },
+  }), false)
+})
 
 test('an audio webhook keeps the media id without returning the token', () => {
   const media = mediaFromMessage({

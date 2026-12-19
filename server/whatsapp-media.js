@@ -1,5 +1,19 @@
 /** Download and describe WhatsApp Cloud API media. Never logs the access token. */
 
+const IMAGE_MIMES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp'])
+
+export function isImageMime(mime) {
+  return IMAGE_MIMES.has(String(mime || '').split(';')[0].trim().toLowerCase())
+}
+
+export function isWhatsAppImageMedia(item) {
+  const media = item?.media
+  if (!media?.id) return false
+  if (item.kind === 'image' || media.kind === 'image') return true
+  if (item.kind !== 'document' && media.kind !== 'document') return false
+  return isImageMime(media.mime)
+}
+
 export function mediaFromMessage(msg) {
   const kind = String(msg?.type || '')
   const block = msg?.[kind]

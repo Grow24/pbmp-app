@@ -57,7 +57,7 @@ import {
   wantsOpenAiDisconnect,
 } from './whatsapp-openai.js'
 import { buildUsageSnapshot, formatUsageReply, recordUsage, usagePageUrl, wantsUsageReport } from './openai-usage.js'
-import { downloadWhatsAppMedia } from './whatsapp-media.js'
+import { downloadWhatsAppMedia, isImageMime, isWhatsAppImageMedia } from './whatsapp-media.js'
 import {
   callingUnavailableReply,
   sampleVoiceScript,
@@ -2531,20 +2531,24 @@ export function registerAiRoutes(app) {
         last = { handled: true, sent, sendError: sendResult.error || linkResult.error || null, response }
         continue
       }
-      const piped = item.kind !== 'location' && (question || (item.kind === 'image' && item.media))
+      const imageMedia = isWhatsAppImageMedia(item)
+      const piped = item.kind !== 'location' && (question || imageMedia)
         ? await openAiPipeAccount(pool, sender)
         : ''
-      if (piped && (question || (item.kind === 'image' && item.media))) {
+      if (piped && (question || imageMedia)) {
         let response = ''
         let imageOut = null
         try {
           let visionData = ''
-          if (item.kind === 'image' && item.media) {
+          if (imageMedia) {
             const downloaded = await downloadWhatsAppMedia(item.media.id)
+            const mime = downloaded.mime || item.media.mime
             if (!downloaded.ok) {
               response = 'PBMP could not download that image for ChatGPT just now.'
+            } else if (!isImageMime(mime) && item.kind !== 'image') {
+              response = 'PBMP could not read that image file for ChatGPT just now.'
             } else {
-              visionData = imageDataUrl(downloaded.bytes, downloaded.mime || item.media.mime)
+              visionData = imageDataUrl(downloaded.bytes, isImageMime(mime) ? mime : (item.media.mime || 'image/jpeg'))
             }
           }
           if (!response) response = await askCommonChat(sender, visionData)
