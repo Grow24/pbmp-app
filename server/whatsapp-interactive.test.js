@@ -12,7 +12,7 @@ import {
 } from './whatsapp-location.js'
 import { cardChartPng, figureChartPng, sampleProductPng, sampleReceiptPng } from './whatsapp-chart.js'
 import { sampleImageAsset } from './whatsapp-sample.js'
-import { sampleImageCaption, sampleImageKind } from './whatsapp-sample.js'
+import { sampleImageCaption, sampleImageKind, sampleVideoAsset, sampleVideoCaption, sampleVideoKind } from './whatsapp-sample.js'
 import { readStoredPin } from './whatsapp-location.js'
 import {
   checkoutPageUrl,
@@ -325,6 +325,24 @@ test('an image caption is read as the question', () => {
   })
   assert.equal(items[0].text, 'list projects')
   assert.equal(items[0].unsupported, undefined)
+})
+
+test('video1 video2 and video3 map to the stored WhatsApp sample clips', () => {
+  assert.equal(sampleVideoKind('video1'), 'video1')
+  assert.equal(sampleVideoKind('Video 2'), 'video2')
+  assert.equal(sampleVideoKind('video3.'), 'video3')
+  assert.equal(sampleVideoKind('video reply'), '')
+  assert.equal(sampleVideoKind('sample video'), '')
+  assert.match(sampleVideoCaption('video1'), /concept-video\.mp4/)
+  assert.match(sampleVideoCaption('video2'), /2026-02-05/)
+  assert.match(sampleVideoCaption('video3'), /2026-02-17/)
+  for (const kind of ['video1', 'video2', 'video3']) {
+    const asset = sampleVideoAsset(kind)
+    assert.equal(asset.mime, 'video/mp4')
+    assert.ok(asset.bytes.length > 1000)
+    assert.ok(asset.bytes.length <= 16 * 1024 * 1024)
+    assert.equal(asset.bytes.subarray(4, 8).toString(), 'ftyp')
+  }
 })
 
 test('sample image phrases send a labeled demo image, not a live photo', () => {

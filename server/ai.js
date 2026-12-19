@@ -33,7 +33,7 @@ import {
 } from './whatsapp-channel.js'
 import { followUpMessages, menuMessages, phraseForChoice, wantsMenu } from './whatsapp-interactive.js'
 import { cardChartPng, chartUrl, figureChartPng, projectChartPng, readChart, rememberChart } from './whatsapp-chart.js'
-import { sampleImageAsset, sampleImageCaption, sampleImageKind } from './whatsapp-sample.js'
+import { sampleImageAsset, sampleImageCaption, sampleImageKind, sampleVideoAsset, sampleVideoCaption, sampleVideoKind } from './whatsapp-sample.js'
 import { storedRecordReply, wantsStoredRecord } from './whatsapp-links.js'
 import fs from 'node:fs'
 import {
@@ -2005,6 +2005,7 @@ export function registerAiRoutes(app) {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}` },
       body: form,
+      signal: AbortSignal.timeout(120000),
     })
     const body = await upstream.json().catch(() => ({}))
     if (upstream.ok && body.id) return { ok: true, id: String(body.id), error: null }
@@ -2278,6 +2279,46 @@ export function registerAiRoutes(app) {
         }
         rememberWhatsAppMessage(item.id)
         last = { handled: true, sent, sendError: sendResult.error || null, response }
+        continue
+      }
+      const sampleVideo = !chosen ? sampleVideoKind(question) : ''
+      if (sampleVideo) {
+        const asset = sampleVideoAsset(sampleVideo)
+        const caption = sampleVideoCaption(sampleVideo)
+        const uploaded = asset
+          ? await uploadWhatsAppMedia(asset.bytes, asset.mime, asset.filename)
+          : { ok: false, id: null, error: { code: null, type: 'config', message: 'sample_video_missing' } }
+        const sendResult = uploaded.ok
+          ? await sendWhatsAppPayload(item.from, {
+            type: 'video',
+            video: { id: uploaded.id, caption },
+          })
+          : uploaded
+        const sent = Boolean(sendResult.ok)
+        const response = sent ? caption : 'PBMP could not send that video just now.'
+        if (!sent) {
+          const failSend = await sendWhatsAppText(item.from, response)
+          try {
+            await saveWhatsAppMessage(pool, { sender, direction: 'out', text: response, sent: Boolean(failSend.ok) })
+          } catch (error) {
+            console.error('WhatsApp inbox could not store the sample video error', error?.message || error)
+          }
+          rememberWhatsAppMessage(item.id)
+          last = { handled: true, sent: Boolean(failSend.ok), sendError: sendResult.error || failSend.error || null, response }
+          continue
+        }
+        try {
+          await saveWhatsAppMessage(pool, {
+            sender,
+            direction: 'out',
+            text: caption,
+            sent,
+          })
+        } catch (error) {
+          console.error('WhatsApp inbox could not store the sample video', error?.message || error)
+        }
+        rememberWhatsAppMessage(item.id)
+        last = { handled: true, sent, sendError: sendResult.error || null, response: caption }
         continue
       }
       if (wantsVideoReply(question)) {
