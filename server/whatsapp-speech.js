@@ -9,7 +9,7 @@
  */
 
 import { spawn } from 'node:child_process'
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -105,11 +105,78 @@ export async function ffmpegReady() {
   return commandExists('ffmpeg')
 }
 
+function readWavLayout(bytes) {
+  if (!bytes || bytes.length < 12) return null
+  if (bytes.toString('ascii', 0, 4) !== 'RIFF' || bytes.toString('ascii', 8, 12) !== 'WAVE') return null
+  let offset = 12
+  let fmt = null
+  let dataOffset = -1
+  let dataSize = 0
+  while (offset + 8 <= bytes.length) {
+    const id = bytes.toString('ascii', offset, offset + 4)
+    const size = bytes.readUInt32LE(offset + 4)
+    const start = offset + 8
+    if (start + size > bytes.length) break
+    if (id === 'fmt ') fmt = bytes.subarray(start, start + size)
+    if (id === 'data') {
+      dataOffset = start
+      dataSize = size
+      break
+    }
+    offset = start + size + (size % 2)
+  }
+  if (!fmt || fmt.length < 16 || dataOffset < 0) return null
+  const byteRate = fmt.readUInt32LE(8)
+  const blockAlign = fmt.readUInt16LE(12) || 1
+  if (!byteRate) return null
+  return { fmt, dataOffset, dataSize, byteRate, blockAlign, duration: dataSize / byteRate }
+}
+
 function wavDurationSeconds(bytes) {
+  const layout = readWavLayout(bytes)
+  if (layout) return layout.duration
   if (!bytes || bytes.length < 44) return 0
   const byteRate = bytes.readUInt32LE(28)
   if (!byteRate) return 0
   return Math.max(0, (bytes.length - 44) / byteRate)
+}
+
+function wrapWav(fmt, pcm) {
+  const fmtSize = fmt.length
+  const dataSize = pcm.length
+  const header = Buffer.alloc(12 + 8 + fmtSize + 8)
+  header.write('RIFF', 0)
+  header.writeUInt32LE(header.length - 8 + dataSize, 4)
+  header.write('WAVE', 8)
+  header.write('fmt ', 12)
+  header.writeUInt32LE(fmtSize, 16)
+  fmt.copy(header, 20)
+  const dataHeaderAt = 20 + fmtSize
+  header.write('data', dataHeaderAt)
+  header.writeUInt32LE(dataSize, dataHeaderAt + 4)
+  return Buffer.concat([header, pcm])
+}
+
+/** Split a PCM WAV into pieces no longer than chunkSeconds. */
+export function splitWavChunks(bytes, chunkSeconds = CHUNK_SECONDS) {
+  const layout = readWavLayout(bytes)
+  if (!layout) return []
+  const pcm = bytes.subarray(layout.dataOffset, layout.dataOffset + layout.dataSize)
+  if (layout.duration <= chunkSeconds) {
+    return [{ bytes, mime: 'audio/wav', filename: 'note.wav' }]
+  }
+  const chunkBytes = Math.max(layout.blockAlign, Math.floor(chunkSeconds * layout.byteRate / layout.blockAlign) * layout.blockAlign)
+  const chunks = []
+  for (let start = 0, index = 0; start < pcm.length; start += chunkBytes, index += 1) {
+    const piece = pcm.subarray(start, Math.min(pcm.length, start + chunkBytes))
+    if (!piece.length) continue
+    chunks.push({
+      bytes: wrapWav(layout.fmt, piece),
+      mime: 'audio/wav',
+      filename: `chunk_${String(index).padStart(3, '0')}.wav`,
+    })
+  }
+  return chunks
 }
 
 /**
@@ -130,7 +197,7 @@ export async function prepareAudioChunks(bytes, mime, deps = {}) {
   const hasFfmpeg = await exists('ffmpeg')
   if (!hasFfmpeg) {
     console.error('WhatsApp audio chunking skipped because ffmpeg is not installed')
-    return [original]
+    return []
   }
 
   const dir = await mkdtemp(path.join(tmpdir(), 'pbmp-audio-'))
@@ -154,53 +221,24 @@ export async function prepareAudioChunks(bytes, mime, deps = {}) {
       wavPath,
     ])
     if (!converted.ok) {
-      console.error('WhatsApp audio conversion failed; sending the original note', converted.stderr || '')
-      return [original]
+      console.error('WhatsApp audio conversion failed', converted.stderr || '')
+      return []
     }
 
     const wav = await readFile(wavPath)
     const duration = wavDurationSeconds(wav)
-    // Always split after conversion. A missing duration probe used to send a
-    // 2-minute note as one file, and some gateways then stopped near 60s.
-    if (duration && duration <= CHUNK_SECONDS) {
-      return [{ bytes: wav, mime: 'audio/wav', filename: 'note.wav' }]
+    // Split in process. A single long file can stop near 60s on the speech gateway.
+    const chunks = splitWavChunks(wav, CHUNK_SECONDS)
+    if (chunks.length > 1) {
+      console.info(`WhatsApp audio split into ${chunks.length} chunks`, { duration: Number(duration.toFixed(2)) })
+      return chunks
     }
-
-    const pattern = path.join(dir, 'chunk_%03d.wav')
-    const split = await run('ffmpeg', [
-      '-hide_banner',
-      '-loglevel',
-      'error',
-      '-y',
-      '-i',
-      wavPath,
-      '-f',
-      'segment',
-      '-segment_time',
-      String(CHUNK_SECONDS),
-      '-reset_timestamps',
-      '1',
-      '-c',
-      'copy',
-      pattern,
-    ])
-    if (!split.ok) {
-      console.error('WhatsApp audio split failed; sending the converted note as one file', split.stderr || '')
-      return [{ bytes: wav, mime: 'audio/wav', filename: 'note.wav' }]
-    }
-
-    const names = (await readdir(dir))
-      .filter((name) => /^chunk_\d+\.wav$/.test(name))
-      .sort()
-    const chunks = []
-    for (const name of names) {
-      const part = await readFile(path.join(dir, name))
-      if (part.length) chunks.push({ bytes: part, mime: 'audio/wav', filename: name })
-    }
-    return chunks.length ? chunks : [original]
+    if (chunks.length === 1 && duration && duration <= CHUNK_SECONDS) return chunks
+    console.error('WhatsApp audio split failed; refusing to send one long note', { duration, bytes: wav.length })
+    return []
   } catch (error) {
-    console.error('WhatsApp audio prep failed; sending the original note', error?.message || error)
-    return [original]
+    console.error('WhatsApp audio prep failed', error?.message || error)
+    return []
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => {})
   }
@@ -235,6 +273,7 @@ export async function transcribeAudio(bytes, mime, config, fetchImpl = fetch, pr
   if (!bytes?.length) return { ok: false, text: '', error: 'empty_audio' }
 
   const chunks = await prepareImpl(bytes, mime)
+  if (!chunks.length) return { ok: false, text: '', error: 'audio_split_failed' }
   const parts = []
   for (const chunk of chunks) {
     let heard = await transcribeChunk(chunk, config, fetchImpl)

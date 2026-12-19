@@ -2289,6 +2289,19 @@ export function registerAiRoutes(app) {
         const heard = await resolveMediaQuestion(item)
         if (heard.question) question = heard.question
         voiceIn = Boolean(heard.voiceIn) || voiceIn
+        if (heard.question && heard.note && item.kind === 'audio') {
+          const heardSend = await sendWhatsAppText(item.from, heard.note)
+          try {
+            await saveWhatsAppMessage(pool, {
+              sender,
+              direction: 'out',
+              text: heard.note.slice(0, 500),
+              sent: Boolean(heardSend.ok),
+            })
+          } catch (error) {
+            console.error('WhatsApp inbox could not store the heard transcript', error?.message || error)
+          }
+        }
         if (!heard.question && heard.note) {
           const sendResult = await sendWhatsAppText(item.from, heard.note)
           const sent = Boolean(sendResult.ok)

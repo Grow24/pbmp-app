@@ -3,6 +3,7 @@ import test from 'node:test'
 import {
   callingUnavailableReply,
   prepareAudioChunks,
+  splitWavChunks,
   sampleVoiceScript,
   synthesizeVoice,
   transcribeAudio,
@@ -75,11 +76,48 @@ test('ffmpeg readiness is a boolean and does not throw', async () => {
   assert.equal(typeof await ffmpegReady(), 'boolean')
 })
 
-test('audio prep keeps the original note when ffmpeg is not installed', async () => {
+test('audio prep does not send the original long note when ffmpeg is not installed', async () => {
   const chunks = await prepareAudioChunks(Buffer.from([1, 2, 3]), 'audio/ogg; codecs=opus', {
     commandExists: async () => false,
   })
-  assert.equal(chunks.length, 1)
-  assert.equal(chunks[0].filename, 'note.ogg')
-  assert.deepEqual([...chunks[0].bytes], [1, 2, 3])
+  assert.equal(chunks.length, 0)
+})
+
+function pcmWav(seconds, { listChunk = false } = {}) {
+  const sampleRate = 16000
+  const pcm = Buffer.alloc(seconds * sampleRate * 2)
+  const fmt = Buffer.alloc(16)
+  fmt.writeUInt16LE(1, 0)
+  fmt.writeUInt16LE(1, 2)
+  fmt.writeUInt32LE(sampleRate, 4)
+  fmt.writeUInt32LE(sampleRate * 2, 8)
+  fmt.writeUInt16LE(2, 12)
+  fmt.writeUInt16LE(16, 14)
+  const list = listChunk ? Buffer.from('LIST\x04\x00\x00\x00INFO', 'binary') : Buffer.alloc(0)
+  const header = Buffer.alloc(12 + 8 + fmt.length + list.length + 8)
+  header.write('RIFF', 0)
+  header.writeUInt32LE(header.length - 8 + pcm.length, 4)
+  header.write('WAVE', 8)
+  header.write('fmt ', 12)
+  header.writeUInt32LE(fmt.length, 16)
+  fmt.copy(header, 20)
+  let at = 20 + fmt.length
+  if (list.length) {
+    list.copy(header, at)
+    at += list.length
+  }
+  header.write('data', at)
+  header.writeUInt32LE(pcm.length, at + 4)
+  return Buffer.concat([header, pcm])
+}
+
+test('a WAV longer than 45 seconds is split even when ffmpeg writes a LIST chunk', () => {
+  const chunks = splitWavChunks(pcmWav(100, { listChunk: true }), 45)
+  assert.equal(chunks.length, 3)
+  assert.deepEqual(chunks.map((chunk) => chunk.filename), ['chunk_000.wav', 'chunk_001.wav', 'chunk_002.wav'])
+  assert.equal(chunks.every((chunk) => chunk.mime === 'audio/wav' && chunk.bytes.toString('ascii', 0, 4) === 'RIFF'), true)
+  const pcmBytes = (chunk) => chunk.bytes.length - 44
+  assert.equal(pcmBytes(chunks[0]), 45 * 16000 * 2)
+  assert.equal(pcmBytes(chunks[1]), 45 * 16000 * 2)
+  assert.equal(pcmBytes(chunks[2]), 10 * 16000 * 2)
 })
