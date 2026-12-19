@@ -27,6 +27,26 @@ export function wantsOpenAiDisconnect(text) {
   return /^disconnect from openai$/i.test(cleanPhrase(text))
 }
 
+export function wantsGeneratedImage(text) {
+  const value = cleanPhrase(text).toLowerCase()
+  if (!value) return false
+  const asksMake = /\b(generate|create|draw|make|design|paint|banao|bana do|banado)\b/.test(value)
+  const namesImage = /\b(image|picture|photo|pic|illustration|logo|poster|tasveer|chitra)\b/.test(value)
+  return asksMake && namesImage
+}
+
+export function readGeneratedImagePrompt(reply) {
+  const text = String(reply || '').trim()
+  const match = text.match(/^GENERATE_IMAGE:\s*([\s\S]+)$/i)
+  return match ? match[1].trim().slice(0, 1000) : ''
+}
+
+export function imageDataUrl(bytes, mime) {
+  if (!bytes?.length) return ''
+  const type = String(mime || 'image/jpeg').split(';')[0].trim() || 'image/jpeg'
+  return `data:${type};base64,${Buffer.from(bytes).toString('base64')}`
+}
+
 export async function openOpenAiPipe(pool, sender, account) {
   await pool.query(
     `INSERT INTO whatsapp_openai_pipes (sender, account)

@@ -48,9 +48,12 @@ import {
 import { configuredFlowId, flowMessage, wantsFlow } from './whatsapp-flow.js'
 import {
   closeOpenAiPipe,
+  imageDataUrl,
   openAiPipeAccount,
   openOpenAiPipe,
+  readGeneratedImagePrompt,
   readOpenAiConnect,
+  wantsGeneratedImage,
   wantsOpenAiDisconnect,
 } from './whatsapp-openai.js'
 import { buildUsageSnapshot, formatUsageReply, recordUsage, usagePageUrl, wantsUsageReport } from './openai-usage.js'
@@ -207,6 +210,7 @@ function aiConfig() {
     ttsModel: envFirst('AI_TTS_MODEL') || 'tts-1',
     ttsVoice: envFirst('AI_TTS_VOICE') || 'alloy',
     transcribeModel: envFirst('AI_TRANSCRIBE_MODEL') || 'whisper-1',
+    imageModel: envFirst('AI_IMAGE_MODEL') || 'gpt-image-1',
   }
 }
 
@@ -1787,7 +1791,7 @@ export function registerAiRoutes(app) {
     res.json(rows.map(mapConversation))
   })
 
-  async function askCommonChat(sender) {
+  async function askCommonChat(sender, imageData = '') {
     const thread = await listWhatsAppThread(pool, sender)
     const history = thread
       .filter((row) => row.text)
@@ -1796,17 +1800,68 @@ export function registerAiRoutes(app) {
         role: row.direction === 'out' ? 'assistant' : 'user',
         content: String(row.text).slice(0, 4000),
       }))
+    if (imageData) {
+      const last = history[history.length - 1]
+      const caption = last?.role === 'user' ? String(last.content || '') : ''
+      const text = caption && caption !== 'image' ? caption : 'Look at this image and answer.'
+      const visionTurn = {
+        role: 'user',
+        content: [
+          { type: 'text', text },
+          { type: 'image_url', image_url: { url: imageData } },
+        ],
+      }
+      if (last?.role === 'user') history[history.length - 1] = visionTurn
+      else history.push(visionTurn)
+    }
     const message = await completeOpenAi({
       source: 'whatsapp-pipe',
       messages: [
         {
           role: 'system',
-          content: 'You are ChatGPT on the common OpenAI account, reached through a PBMP WhatsApp pipe. Answer the latest user message. Keep the reply suitable for WhatsApp. Do not invent stored PBMP business figures.',
+          content: [
+            'You are ChatGPT on the common OpenAI account, reached through a PBMP WhatsApp pipe.',
+            'Answer the latest user message. Keep the reply suitable for WhatsApp.',
+            'If the user asks you to create, draw, or generate an image, reply with exactly one line: GENERATE_IMAGE: followed by a detailed image prompt.',
+            'Do not invent stored PBMP business figures.',
+          ].join(' '),
         },
         ...history,
       ],
     })
     return messageText(message.content).trim().slice(0, 4000)
+  }
+
+  async function generateCommonChatImage(prompt) {
+    const config = aiConfig()
+    if (!config.configured || !prompt) return { ok: false, bytes: null, mime: '', error: 'image_not_configured' }
+    const models = [config.imageModel, 'dall-e-3'].filter((model, index, all) => model && all.indexOf(model) === index)
+    let lastError = 'image_generation_failed'
+    for (const model of models) {
+      const payload = {
+        model,
+        prompt: String(prompt).slice(0, 1000),
+        size: '1024x1024',
+      }
+      if (model === 'dall-e-3') payload.response_format = 'b64_json'
+      const response = await fetch(`${config.base}/images/generations`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${config.key}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(120000),
+      })
+      const json = await response.json().catch(() => ({}))
+      const b64 = json?.data?.[0]?.b64_json
+      if (response.ok && b64) {
+        const bytes = Buffer.from(b64, 'base64')
+        if (bytes.length) return { ok: true, bytes, mime: 'image/png', error: null }
+      }
+      lastError = String(json?.error?.message || `image_generation_failed_${response.status}`).slice(0, 300)
+    }
+    return { ok: false, bytes: null, mime: '', error: lastError }
   }
 
   async function askAgent(message, threadId, userId) {
@@ -2365,7 +2420,7 @@ export function registerAiRoutes(app) {
           response = 'The common ChatGPT account is not configured on this server, so the pipe was not opened.'
         } else if (connect) {
           await openOpenAiPipe(pool, sender, connect.account)
-          response = 'Connected. This WhatsApp chat is now piped to the common ChatGPT account. Send the next message and ChatGPT will answer. Send Disconnect from OpenAI to return to PBMP stored answers.'
+          response = 'Connected. This WhatsApp chat is now piped to the common ChatGPT account. Send text or an image and ChatGPT will answer. If ChatGPT generates an image, PBMP will send that image back. Send Disconnect from OpenAI to return to PBMP stored answers.'
         } else {
           const closed = await closeOpenAiPipe(pool, sender)
           response = closed
@@ -2423,19 +2478,59 @@ export function registerAiRoutes(app) {
         last = { handled: true, sent, sendError: sendResult.error || linkResult.error || null, response }
         continue
       }
-      const piped = !item.unsupported && item.kind !== 'location' ? await openAiPipeAccount(pool, sender) : ''
-      if (piped && question) {
+      const piped = item.kind !== 'location' && (question || (item.kind === 'image' && item.media))
+        ? await openAiPipeAccount(pool, sender)
+        : ''
+      if (piped && (question || (item.kind === 'image' && item.media))) {
         let response = ''
+        let imageOut = null
         try {
-          response = await askCommonChat(sender)
+          let visionData = ''
+          if (item.kind === 'image' && item.media) {
+            const downloaded = await downloadWhatsAppMedia(item.media.id)
+            if (!downloaded.ok) {
+              response = 'PBMP could not download that image for ChatGPT just now.'
+            } else {
+              visionData = imageDataUrl(downloaded.bytes, downloaded.mime || item.media.mime)
+            }
+          }
+          if (!response) response = await askCommonChat(sender, visionData)
+          const imagePrompt = readGeneratedImagePrompt(response) || (wantsGeneratedImage(question) ? question : '')
+          if (imagePrompt) {
+            imageOut = await generateCommonChatImage(imagePrompt)
+            if (imageOut.ok) response = 'ChatGPT generated this image.'
+            else if (!response || readGeneratedImagePrompt(response)) {
+              response = 'ChatGPT could not generate that image just now.'
+            }
+          }
         } catch (error) {
           console.error('WhatsApp ChatGPT pipe failed', error?.message || error)
           response = 'The common ChatGPT account could not answer just now.'
         }
-        const sendResult = response ? await sendWhatsAppText(item.from, response) : { ok: false, error: null }
-        let sent = Boolean(sendResult.ok)
-        let sendError = sendResult.error || null
-        if (response && voiceIn && aiConfig().configured) {
+        let sent = false
+        let sendError = null
+        if (imageOut?.ok) {
+          const uploaded = await uploadWhatsAppImage(imageOut.bytes, imageOut.mime || 'image/png', 'chatgpt.png')
+          const imageResult = uploaded.ok
+            ? await sendWhatsAppPayload(item.from, {
+              type: 'image',
+              image: { id: uploaded.id, caption: String(response || 'ChatGPT generated this image.').slice(0, 1024) },
+            })
+            : uploaded
+          sent = Boolean(imageResult.ok)
+          sendError = imageResult.error || null
+          if (!sent) {
+            const failSend = await sendWhatsAppText(item.from, 'ChatGPT generated an image, but PBMP could not send it on WhatsApp just now.')
+            sent = Boolean(failSend.ok)
+            sendError = sendError || failSend.error || null
+            response = 'ChatGPT generated an image, but PBMP could not send it on WhatsApp just now.'
+          }
+        } else {
+          const sendResult = response ? await sendWhatsAppText(item.from, response) : { ok: false, error: null }
+          sent = Boolean(sendResult.ok)
+          sendError = sendResult.error || null
+        }
+        if (response && voiceIn && aiConfig().configured && !imageOut?.ok) {
           const voiceResult = await sendVoiceCopy(item.from, sender, response)
           sent = sent && Boolean(voiceResult.ok)
           sendError = sendError || voiceResult.error || null
@@ -2444,7 +2539,7 @@ export function registerAiRoutes(app) {
           await saveWhatsAppMessage(pool, {
             sender,
             direction: 'out',
-            text: response,
+            text: imageOut?.ok ? `[image] ${response}` : response,
             sent,
           })
         } catch (error) {
