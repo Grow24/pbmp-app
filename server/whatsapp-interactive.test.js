@@ -12,7 +12,7 @@ import {
 } from './whatsapp-location.js'
 import { cardChartPng, figureChartPng, sampleProductPng, sampleReceiptPng } from './whatsapp-chart.js'
 import { sampleImageAsset } from './whatsapp-sample.js'
-import { sampleImageCaption, sampleImageKind, sampleVideoAsset, sampleVideoCaption, sampleVideoKind } from './whatsapp-sample.js'
+import { sampleImageCaption, sampleImageKind, sampleStoredImageAsset, sampleStoredImageCaption, sampleStoredImageKind, sampleVideoAsset, sampleVideoCaption, sampleVideoKind } from './whatsapp-sample.js'
 import { readStoredPin } from './whatsapp-location.js'
 import {
   checkoutPageUrl,
@@ -343,6 +343,32 @@ test('video1 video2 and video3 map to the stored WhatsApp sample clips', () => {
     assert.ok(asset.bytes.length <= 16 * 1024 * 1024)
     assert.equal(asset.bytes.subarray(4, 8).toString(), 'ftyp')
   }
+})
+
+test('image1 image2 and image3 map to the stored WhatsApp sample images', () => {
+  assert.equal(sampleStoredImageKind('image1'), 'image1')
+  assert.equal(sampleStoredImageKind('Image 2'), 'image2')
+  assert.equal(sampleStoredImageKind('image3.'), 'image3')
+  assert.equal(sampleStoredImageKind('sample image'), '')
+  assert.equal(sampleStoredImageKind('what is in this image?'), '')
+  assert.equal(sampleStoredImageCaption('image1'), 'Image 1: image1.png')
+  assert.equal(sampleStoredImageCaption('image2'), 'Image 2: image2.png')
+  assert.equal(sampleStoredImageCaption('image3'), 'Image 3: image3.png')
+  const first = sampleStoredImageAsset('image1')
+  assert.equal(first.mime, 'image/png')
+  assert.equal(first.filename, 'image1.png')
+  assert.equal(first.bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])), true)
+  for (const kind of ['image2', 'image3']) {
+    const asset = sampleStoredImageAsset(kind)
+    assert.equal(asset.mime, 'image/jpeg')
+    assert.equal(asset.filename, `${kind}.jpg`)
+    assert.equal(asset.bytes[0], 0xff)
+    assert.equal(asset.bytes[1], 0xd8)
+    assert.ok(asset.bytes.length > 1000)
+    assert.ok(asset.bytes.length <= 5 * 1024 * 1024)
+  }
+  assert.ok(first.bytes.length > 1000)
+  assert.ok(first.bytes.length <= 5 * 1024 * 1024)
 })
 
 test('sample image phrases send a labeled demo image, not a live photo', () => {

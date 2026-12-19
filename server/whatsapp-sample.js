@@ -9,10 +9,35 @@ const SAMPLE_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'samp
 const VIDEO_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'sample-videos')
 const INVOICE_RECEIPT = 'invoice-home-receipt.jpg'
 const WHATSAPP_VIDEO_MAX_BYTES = 16 * 1024 * 1024
+const WHATSAPP_IMAGE_MAX_BYTES = 5 * 1024 * 1024
 const SAMPLE_VIDEOS = {
   video1: { filename: 'video1.mp4', caption: 'Video 1: concept-video.mp4' },
   video2: { filename: 'video2.mp4', caption: 'Video 2: WhatsApp Video 2026-02-05 at 12.42.46 PM.mp4' },
   video3: { filename: 'video3.mp4', caption: 'Video 3: WhatsApp Video 2026-02-17 at 3.25.00 PM.mp4' },
+}
+const SAMPLE_STORED_IMAGES = {
+  image1: { filename: 'image1.png', caption: 'Image 1: image1.png' },
+  image2: { filename: 'image2.png', caption: 'Image 2: image2.png' },
+  image3: { filename: 'image3.png', caption: 'Image 3: image3.png' },
+}
+
+function storedPhrase(text) {
+  return String(text || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[!?.,…]+$/u, '')
+    .replace(/\s+/g, '')
+}
+
+function imageMime(bytes) {
+  if (bytes?.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return 'image/png'
+  if (bytes?.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg'
+  return ''
+}
+
+function uploadImageName(filename, mime) {
+  if (mime === 'image/jpeg') return filename.replace(/\.png$/i, '.jpg')
+  return filename
 }
 
 export function sampleImageKind(text) {
@@ -37,15 +62,39 @@ export function sampleImageCaption(kind) {
 }
 
 export function sampleVideoKind(text) {
-  const value = String(text || '')
-    .trim()
-    .toLowerCase()
-    .replace(/[!?.,…]+$/u, '')
-    .replace(/\s+/g, '')
+  const value = storedPhrase(text)
   if (value === 'video1') return 'video1'
   if (value === 'video2') return 'video2'
   if (value === 'video3') return 'video3'
   return ''
+}
+
+export function sampleStoredImageKind(text) {
+  const value = storedPhrase(text)
+  if (value === 'image1') return 'image1'
+  if (value === 'image2') return 'image2'
+  if (value === 'image3') return 'image3'
+  return ''
+}
+
+export function sampleStoredImageCaption(kind) {
+  return SAMPLE_STORED_IMAGES[kind]?.caption || ''
+}
+
+export function sampleStoredImageAsset(kind) {
+  const item = SAMPLE_STORED_IMAGES[kind]
+  if (!item) return null
+  const filePath = path.join(SAMPLE_DIR, item.filename)
+  if (!fs.existsSync(filePath)) return null
+  const bytes = fs.readFileSync(filePath)
+  const mime = imageMime(bytes)
+  if (!mime || !bytes.length || bytes.length > WHATSAPP_IMAGE_MAX_BYTES) return null
+  return {
+    bytes,
+    mime,
+    filename: uploadImageName(item.filename, mime),
+    caption: item.caption,
+  }
 }
 
 export function sampleVideoCaption(kind) {

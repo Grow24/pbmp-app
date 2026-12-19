@@ -33,7 +33,7 @@ import {
 } from './whatsapp-channel.js'
 import { followUpMessages, menuMessages, phraseForChoice, wantsMenu } from './whatsapp-interactive.js'
 import { cardChartPng, chartUrl, figureChartPng, projectChartPng, readChart, rememberChart } from './whatsapp-chart.js'
-import { sampleImageAsset, sampleImageCaption, sampleImageKind, sampleVideoAsset, sampleVideoCaption, sampleVideoKind } from './whatsapp-sample.js'
+import { sampleImageAsset, sampleImageCaption, sampleImageKind, sampleStoredImageAsset, sampleStoredImageCaption, sampleStoredImageKind, sampleVideoAsset, sampleVideoCaption, sampleVideoKind } from './whatsapp-sample.js'
 import { storedRecordReply, wantsStoredRecord } from './whatsapp-links.js'
 import fs from 'node:fs'
 import {
@@ -2384,6 +2384,46 @@ export function registerAiRoutes(app) {
           })
         } catch (error) {
           console.error('WhatsApp inbox could not store the sample video', error?.message || error)
+        }
+        rememberWhatsAppMessage(item.id)
+        last = { handled: true, sent, sendError: sendResult.error || null, response: caption }
+        continue
+      }
+      const sampleStoredImage = !chosen ? sampleStoredImageKind(question) : ''
+      if (sampleStoredImage) {
+        const asset = sampleStoredImageAsset(sampleStoredImage)
+        const caption = sampleStoredImageCaption(sampleStoredImage)
+        const uploaded = asset
+          ? await uploadWhatsAppImage(asset.bytes, asset.mime, asset.filename)
+          : { ok: false, id: null, error: { code: null, type: 'config', message: 'sample_image_missing' } }
+        const sendResult = uploaded.ok
+          ? await sendWhatsAppPayload(item.from, {
+            type: 'image',
+            image: { id: uploaded.id, caption },
+          })
+          : uploaded
+        const sent = Boolean(sendResult.ok)
+        const response = sent ? caption : 'PBMP could not send that image just now.'
+        if (!sent) {
+          const failSend = await sendWhatsAppText(item.from, response)
+          try {
+            await saveWhatsAppMessage(pool, { sender, direction: 'out', text: response, sent: Boolean(failSend.ok) })
+          } catch (error) {
+            console.error('WhatsApp inbox could not store the sample image error', error?.message || error)
+          }
+          rememberWhatsAppMessage(item.id)
+          last = { handled: true, sent: Boolean(failSend.ok), sendError: sendResult.error || failSend.error || null, response }
+          continue
+        }
+        try {
+          await saveWhatsAppMessage(pool, {
+            sender,
+            direction: 'out',
+            text: caption,
+            sent,
+          })
+        } catch (error) {
+          console.error('WhatsApp inbox could not store the sample image', error?.message || error)
         }
         rememberWhatsAppMessage(item.id)
         last = { handled: true, sent, sendError: sendResult.error || null, response: caption }
