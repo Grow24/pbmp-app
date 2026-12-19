@@ -101,6 +101,17 @@ async function commandExists(command) {
   return result.ok
 }
 
+export async function ffmpegReady() {
+  return commandExists('ffmpeg')
+}
+
+function wavDurationSeconds(bytes) {
+  if (!bytes || bytes.length < 44) return 0
+  const byteRate = bytes.readUInt32LE(28)
+  if (!byteRate) return 0
+  return Math.max(0, (bytes.length - 44) / byteRate)
+}
+
 /**
  * Convert a WhatsApp voice note to 16 kHz mono WAV and split it into
  * chunks short enough for a ~60s transcription gateway.
@@ -117,7 +128,10 @@ export async function prepareAudioChunks(bytes, mime, deps = {}) {
   const exists = deps.commandExists || commandExists
   const run = deps.runCommand || runCommand
   const hasFfmpeg = await exists('ffmpeg')
-  if (!hasFfmpeg) return [original]
+  if (!hasFfmpeg) {
+    console.error('WhatsApp audio chunking skipped because ffmpeg is not installed')
+    return [original]
+  }
 
   const dir = await mkdtemp(path.join(tmpdir(), 'pbmp-audio-'))
   try {
@@ -139,39 +153,16 @@ export async function prepareAudioChunks(bytes, mime, deps = {}) {
       'pcm_s16le',
       wavPath,
     ])
-    if (!converted.ok) return [original]
-
-    let duration = 0
-    if (await exists('ffprobe')) {
-      const probed = await new Promise((resolve) => {
-        const child = spawn('ffprobe', [
-          '-v',
-          'error',
-          '-show_entries',
-          'format=duration',
-          '-of',
-          'csv=p=0',
-          wavPath,
-        ], { stdio: ['ignore', 'pipe', 'pipe'] })
-        let stdout = ''
-        const timer = setTimeout(() => child.kill('SIGKILL'), 8000)
-        child.stdout.on('data', (chunk) => {
-          stdout += String(chunk)
-        })
-        child.on('error', () => {
-          clearTimeout(timer)
-          resolve(0)
-        })
-        child.on('close', () => {
-          clearTimeout(timer)
-          resolve(Number.parseFloat(stdout.trim()) || 0)
-        })
-      })
-      duration = probed
+    if (!converted.ok) {
+      console.error('WhatsApp audio conversion failed; sending the original note', converted.stderr || '')
+      return [original]
     }
 
-    if (!duration || duration <= CHUNK_SECONDS + 2) {
-      const wav = await readFile(wavPath)
+    const wav = await readFile(wavPath)
+    const duration = wavDurationSeconds(wav)
+    // Always split after conversion. A missing duration probe used to send a
+    // 2-minute note as one file, and some gateways then stopped near 60s.
+    if (duration && duration <= CHUNK_SECONDS) {
       return [{ bytes: wav, mime: 'audio/wav', filename: 'note.wav' }]
     }
 
@@ -194,7 +185,7 @@ export async function prepareAudioChunks(bytes, mime, deps = {}) {
       pattern,
     ])
     if (!split.ok) {
-      const wav = await readFile(wavPath)
+      console.error('WhatsApp audio split failed; sending the converted note as one file', split.stderr || '')
       return [{ bytes: wav, mime: 'audio/wav', filename: 'note.wav' }]
     }
 
@@ -207,7 +198,8 @@ export async function prepareAudioChunks(bytes, mime, deps = {}) {
       if (part.length) chunks.push({ bytes: part, mime: 'audio/wav', filename: name })
     }
     return chunks.length ? chunks : [original]
-  } catch {
+  } catch (error) {
+    console.error('WhatsApp audio prep failed; sending the original note', error?.message || error)
     return [original]
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => {})

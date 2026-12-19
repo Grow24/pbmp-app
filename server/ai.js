@@ -1798,7 +1798,7 @@ export function registerAiRoutes(app) {
       .slice(-16)
       .map((row) => ({
         role: row.direction === 'out' ? 'assistant' : 'user',
-        content: String(row.text).slice(0, 4000),
+        content: String(row.text).slice(0, 16000),
       }))
     if (imageData) {
       const last = history[history.length - 1]

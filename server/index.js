@@ -11,6 +11,7 @@ import { registerAiRoutes } from './ai.js'
 import { ensureMcpServers, registerMcpRoutes } from './mcp.js'
 import { ensureBusinessRecords } from './mcp-records.js'
 import { registerPublicPages } from './public-pages.js'
+import { ffmpegReady } from './whatsapp-speech.js'
 
 dotenv.config()
 
@@ -30,11 +31,12 @@ app.use(express.json({
 const distDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist')
 
 app.get('/api/health', async (_req, res) => {
+  const ffmpeg = await ffmpegReady()
   try {
     await pool.query('SELECT 1')
-    res.json({ ok: true, db: true })
+    res.json({ ok: true, db: true, ffmpeg })
   } catch {
-    res.status(503).json({ ok: false, db: false })
+    res.status(503).json({ ok: false, db: false, ffmpeg })
   }
 })
 
@@ -164,10 +166,6 @@ async function loadBootstrap() {
 
   return { settings, settingRows, sections: tree, content, filters: await loadFilters() }
 }
-
-app.get('/api/health', (_req, res) => {
-  res.json({ ok: true })
-})
 
 app.get('/api/bootstrap', async (_req, res) => {
   res.json(await loadBootstrap())

@@ -10,6 +10,7 @@ import {
   wantsCalling,
   wantsVideoReply,
   wantsVoiceReply,
+  ffmpegReady,
 } from './whatsapp-speech.js'
 
 test('voice, video reply, and calling phrases stay exact', () => {
@@ -68,6 +69,10 @@ test('a long voice note is transcribed in every chunk, not only the first minute
   assert.equal(heard.ok, true)
   assert.equal(seen.length, 3)
   assert.equal(heard.text, 'part 1 of the two minute note part 2 of the two minute note part 3 of the two minute note')
+})
+
+test('ffmpeg readiness is a boolean and does not throw', async () => {
+  assert.equal(typeof await ffmpegReady(), 'boolean')
 })
 
 test('audio prep keeps the original note when ffmpeg is not installed', async () => {
