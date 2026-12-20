@@ -1999,6 +1999,7 @@ export function registerAiRoutes(app) {
       },
       lastInbound: lastWhatsAppInbound,
       lastDelivery: lastWhatsAppDelivery,
+      lastVoice: lastWhatsAppVoice,
     })
   })
 
@@ -2106,6 +2107,22 @@ export function registerAiRoutes(app) {
     errorCode: null,
   }
 
+  const lastWhatsAppVoice = {
+    at: null,
+    ok: false,
+    chars: 0,
+    parts: 0,
+    error: null,
+  }
+
+  function noteWhatsAppVoice(ok, chars, parts, error = null) {
+    lastWhatsAppVoice.at = new Date().toISOString()
+    lastWhatsAppVoice.ok = Boolean(ok)
+    lastWhatsAppVoice.chars = Number(chars) || 0
+    lastWhatsAppVoice.parts = Number(parts) || 0
+    lastWhatsAppVoice.error = error ? String(error).slice(0, 180) : null
+  }
+
   function noteWhatsAppInbound(kind, stage, replied = false) {
     lastWhatsAppInbound.at = new Date().toISOString()
     lastWhatsAppInbound.kind = String(kind || '').slice(0, 40) || null
@@ -2185,10 +2202,21 @@ export function registerAiRoutes(app) {
   }
 
   async function sendVoiceCopy(to, sender, text) {
+    const chars = String(text || '').length
     try {
       const spoken = await synthesizeVoice(text, aiConfig())
-      if (!spoken.ok) return { ok: false, error: { code: null, type: 'speech', message: spoken.error || 'tts_failed' } }
-      const sendResult = await sendWhatsAppVoice(to, spoken.bytes)
+      const clips = spoken.ok ? [spoken.bytes] : (Array.isArray(spoken.clips) ? spoken.clips : [])
+      if (!clips.length) {
+        const error = { code: null, type: 'speech', message: spoken.error || 'tts_failed' }
+        noteWhatsAppVoice(false, chars, 0, error.message)
+        return { ok: false, error }
+      }
+      let sendResult = { ok: false, error: null }
+      for (const bytes of clips) {
+        sendResult = await sendWhatsAppVoice(to, bytes)
+        if (!sendResult.ok) break
+      }
+      noteWhatsAppVoice(Boolean(sendResult.ok), chars, clips.length, sendResult.ok ? null : (sendResult.error?.message || 'voice_send_failed'))
       try {
         await saveWhatsAppMessage(pool, {
           sender,
@@ -2202,6 +2230,7 @@ export function registerAiRoutes(app) {
       return sendResult
     } catch (error) {
       console.error('WhatsApp voice reply failed', error?.message || error)
+      noteWhatsAppVoice(false, chars, 0, error?.message || 'voice_failed')
       return { ok: false, error: { code: null, type: 'speech', message: error?.message || 'voice_failed' } }
     }
   }
@@ -2428,7 +2457,8 @@ export function registerAiRoutes(app) {
             console.error('WhatsApp inbox could not store the heard transcript', error?.message || error)
           }
           if (heardSend.ok && aiConfig().configured) {
-            const heardVoice = await sendVoiceCopy(item.from, sender, heard.text)
+            let heardVoice = await sendVoiceCopy(item.from, sender, heard.text)
+            if (!heardVoice.ok) heardVoice = await sendVoiceCopy(item.from, sender, heard.text)
             transcriptVoiceSent = Boolean(heardVoice.ok)
             if (!heardVoice.ok) {
               console.error('WhatsApp transcript voice could not be sent', heardVoice.error || null)

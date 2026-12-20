@@ -17,7 +17,9 @@ const TRANSCRIPT_LIMIT = 16000
 const CHUNK_SECONDS = 45
 const FFMPEG_TIMEOUT_MS = 60000
 const VOICE_TEXT_LIMIT = 16000
-const VOICE_CHUNK_CHARS = 900
+// OpenAI speech accepts up to 4096 characters. A WhatsApp voice-note transcript
+// fits in one request, and that request returns the Opus file WhatsApp already accepts.
+const VOICE_CHUNK_CHARS = 4000
 
 function cleanPhrase(text) {
   return String(text || '').replace(/\s+/g, ' ').trim().toLowerCase()
@@ -342,7 +344,29 @@ async function speakChunk(input, config, fetchImpl, responseFormat) {
   }
 }
 
-async function joinWavClipsToOpus(clips, deps = {}) {
+export async function synthesizeVoice(text, config, fetchImpl = fetch, deps = {}) {
+  if (!config?.configured || !config.key) {
+    return { ok: false, bytes: null, mime: '', error: 'speech_not_configured' }
+  }
+  const input = cleanSpeechText(text).slice(0, VOICE_TEXT_LIMIT)
+  const parts = splitSpeechText(input)
+  if (!parts.length) return { ok: false, bytes: null, mime: '', error: 'empty_text' }
+  if (parts.length === 1) return speakChunk(parts[0], config, fetchImpl, 'opus')
+
+  const clips = []
+  for (const part of parts) {
+    let spoken = await speakChunk(part, config, fetchImpl, 'opus')
+    if (!spoken.ok) spoken = await speakChunk(part, config, fetchImpl, 'opus')
+    if (!spoken.ok) return spoken
+    clips.push(spoken.bytes)
+  }
+  const join = deps.joinOpusClips || joinOpusClips
+  const joined = await join(clips, deps)
+  if (joined?.ok) return joined
+  return { ok: false, bytes: null, mime: '', error: joined?.error || 'voice_join_failed', clips }
+}
+
+async function joinOpusClips(clips, deps = {}) {
   const exists = deps.commandExists || commandExists
   const run = deps.runCommand || runCommand
   if (!(await exists('ffmpeg'))) {
@@ -352,7 +376,7 @@ async function joinWavClipsToOpus(clips, deps = {}) {
   try {
     const lines = []
     for (let index = 0; index < clips.length; index += 1) {
-      const filePath = path.join(dir, `part_${String(index).padStart(3, '0')}.wav`)
+      const filePath = path.join(dir, `part_${String(index).padStart(3, '0')}.ogg`)
       await writeFile(filePath, clips[index])
       lines.push(`file '${filePath.replace(/'/g, "'\\''")}'`)
     }
@@ -393,24 +417,4 @@ async function joinWavClipsToOpus(clips, deps = {}) {
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => {})
   }
-}
-
-export async function synthesizeVoice(text, config, fetchImpl = fetch, deps = {}) {
-  if (!config?.configured || !config.key) {
-    return { ok: false, bytes: null, mime: '', error: 'speech_not_configured' }
-  }
-  const input = cleanSpeechText(text).slice(0, VOICE_TEXT_LIMIT)
-  const parts = splitSpeechText(input)
-  if (!parts.length) return { ok: false, bytes: null, mime: '', error: 'empty_text' }
-  if (parts.length === 1) return speakChunk(parts[0], config, fetchImpl, 'opus')
-
-  const clips = []
-  for (const part of parts) {
-    let spoken = await speakChunk(part, config, fetchImpl, 'wav')
-    if (!spoken.ok) spoken = await speakChunk(part, config, fetchImpl, 'wav')
-    if (!spoken.ok) return spoken
-    clips.push(spoken.bytes)
-  }
-  const join = deps.joinWavClipsToOpus || joinWavClipsToOpus
-  return join(clips, deps)
 }

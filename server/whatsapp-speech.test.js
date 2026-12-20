@@ -52,10 +52,33 @@ test('transcription and voice synthesis use the configured speech endpoints', as
   assert.equal(JSON.stringify(spoken).includes('secret-key'), false)
 })
 
-test('a long transcript is spoken in every piece, not cut to one short clip', async () => {
+test('a voice-note transcript longer than 900 characters is spoken in one Opus reply', async () => {
   const config = { configured: true, key: 'secret-key', base: 'https://api.example.test/v1', ttsModel: 'tts-1', ttsVoice: 'alloy' }
-  const words = Array.from({ length: 220 }, (_, index) => `word${index + 1}`).join(' ')
+  const words = Array.from({ length: 180 }, (_, index) => `word${index + 1}`).join(' ')
   assert.ok(words.length > 900)
+  assert.ok(words.length < 4000)
+  assert.deepEqual(splitSpeechText(words), [words])
+  const seen = []
+  const fakeFetch = async (url, options = {}) => {
+    assert.equal(String(url).endsWith('/audio/speech'), true)
+    const body = JSON.parse(options.body)
+    seen.push(body)
+    assert.equal(body.response_format, 'opus')
+    assert.equal(body.input, words)
+    return { ok: true, arrayBuffer: async () => Uint8Array.from([4, 5, 6]).buffer }
+  }
+  const spoken = await synthesizeVoice(words, config, fakeFetch)
+  assert.equal(spoken.ok, true)
+  assert.equal(spoken.mime, 'audio/ogg')
+  assert.deepEqual([...spoken.bytes], [4, 5, 6])
+  assert.equal(seen.length, 1)
+  assert.equal(JSON.stringify(spoken).includes('secret-key'), false)
+})
+
+test('a transcript longer than one speech request is spoken in every piece', async () => {
+  const config = { configured: true, key: 'secret-key', base: 'https://api.example.test/v1', ttsModel: 'tts-1', ttsVoice: 'alloy' }
+  const words = Array.from({ length: 900 }, (_, index) => `word${index + 1}`).join(' ')
+  assert.ok(words.length > 4000)
   const pieces = splitSpeechText(words)
   assert.ok(pieces.length > 1)
   assert.equal(pieces.join(' '), words)
@@ -64,12 +87,12 @@ test('a long transcript is spoken in every piece, not cut to one short clip', as
     assert.equal(String(url).endsWith('/audio/speech'), true)
     const body = JSON.parse(options.body)
     seen.push(body.input)
-    assert.equal(body.response_format, 'wav')
-    assert.ok(body.input.length <= 900)
+    assert.equal(body.response_format, 'opus')
+    assert.ok(body.input.length <= 4000)
     return { ok: true, arrayBuffer: async () => Uint8Array.from([1, 2, seen.length]).buffer }
   }
   const spoken = await synthesizeVoice(words, config, fakeFetch, {
-    joinWavClipsToOpus: async (clips) => {
+    joinOpusClips: async (clips) => {
       assert.equal(clips.length, pieces.length)
       return { ok: true, bytes: Buffer.from([7, 7, 7]), mime: 'audio/ogg', error: null }
     },
