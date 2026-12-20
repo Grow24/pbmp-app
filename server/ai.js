@@ -2472,12 +2472,12 @@ export function registerAiRoutes(app) {
             console.error('WhatsApp inbox could not store the heard transcript', error?.message || error)
           }
           if (heardSend.ok && aiConfig().configured) {
-            let heardVoice = await sendVoiceCopy(item.from, sender, heard.text)
-            if (!heardVoice.ok) heardVoice = await sendVoiceCopy(item.from, sender, heard.text)
+            let heardVoice = await sendVoiceCopy(item.from, sender, heard.question)
+            if (!heardVoice.ok) heardVoice = await sendVoiceCopy(item.from, sender, heard.question)
             transcriptVoiceSent = Boolean(heardVoice.ok)
             lastTranscriptVoice.at = new Date().toISOString()
             lastTranscriptVoice.ok = transcriptVoiceSent
-            lastTranscriptVoice.chars = String(heard.text || '').length
+            lastTranscriptVoice.chars = String(heard.question || '').length
             lastTranscriptVoice.bytes = Number(heardVoice.bytes) || 0
             lastTranscriptVoice.error = transcriptVoiceSent ? null : String(heardVoice.error?.message || 'transcript_voice_failed').slice(0, 180)
             if (!heardVoice.ok) {
