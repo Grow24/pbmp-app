@@ -57,7 +57,7 @@ import {
   wantsOpenAiDisconnect,
 } from './whatsapp-openai.js'
 import { buildUsageSnapshot, formatUsageReply, recordUsage, usagePageUrl, wantsUsageReport } from './openai-usage.js'
-import { downloadWhatsAppMedia, isImageMime, isWhatsAppImageMedia, sniffImageMime } from './whatsapp-media.js'
+import { downloadWhatsAppMedia, isWhatsAppImageMedia, sniffImageMime } from './whatsapp-media.js'
 import { finishWhatsAppJob, listPendingWhatsAppJobs, saveWhatsAppJob, saveWhatsAppJobReply } from './whatsapp-jobs.js'
 import {
   callingUnavailableReply,
@@ -1995,6 +1995,7 @@ export function registerAiRoutes(app) {
       wacrmForward: {
         configured: shouldForwardWhatsAppWebhook(),
       },
+      lastInbound: lastWhatsAppInbound,
     })
   })
 
@@ -2070,6 +2071,20 @@ export function registerAiRoutes(app) {
       clearTimeout(timer)
       Promise.resolve(promise).catch(() => {})
     })
+  }
+
+  const lastWhatsAppInbound = {
+    at: null,
+    kind: null,
+    stage: null,
+    replied: false,
+  }
+
+  function noteWhatsAppInbound(kind, stage, replied = false) {
+    lastWhatsAppInbound.at = new Date().toISOString()
+    lastWhatsAppInbound.kind = String(kind || '').slice(0, 40) || null
+    lastWhatsAppInbound.stage = String(stage || '').slice(0, 40) || null
+    lastWhatsAppInbound.replied = Boolean(replied)
   }
 
   const whatsappInFlight = new Map()
@@ -2338,6 +2353,7 @@ export function registerAiRoutes(app) {
     if (!todo.length) {
       return res.json({ handled: true, duplicate: true, sent: false, response: '' })
     }
+    noteWhatsAppInbound(todo[0]?.kind, 'accepted')
     res.status(200).json({ accepted: true, queued: todo.length })
 
     let last = { handled: false }
@@ -2609,14 +2625,14 @@ export function registerAiRoutes(app) {
             downloaded = await withTimeout(downloadItemMedia(item), 70000, 'image_download_timeout')
             const sniffed = downloaded.ok ? sniffImageMime(downloaded.bytes) : ''
             if (sniffed) imageMedia = true
-            const mime = sniffed || downloaded.mime || item.media.mime
             if (imageMedia && !downloaded.ok) {
               response = 'PBMP could not download that image for ChatGPT just now.'
-            } else if (imageMedia && !sniffed && !isImageMime(mime) && item.kind !== 'image') {
+            } else if (imageMedia && !sniffed) {
               response = 'PBMP could not read that image file for ChatGPT just now.'
-            } else if (imageMedia && downloaded.ok) {
-              visionData = imageDataUrl(downloaded.bytes, sniffed || (isImageMime(mime) ? mime : (item.media.mime || 'image/jpeg')))
+            } else if (imageMedia && downloaded.ok && sniffed) {
+              visionData = imageDataUrl(downloaded.bytes, sniffed)
             }
+            noteWhatsAppInbound(item.kind, visionData ? 'image_ready' : (response ? 'image_failed' : 'image_skipped'))
           }
           if (!response) response = await withTimeout(askCommonChat(sender, visionData), 90000, 'image_chat_timeout')
           if (!response) response = 'ChatGPT did not return an answer just now. Send the image again.'
@@ -2678,6 +2694,7 @@ export function registerAiRoutes(app) {
           console.error('WhatsApp inbox could not store the ChatGPT reply', error?.message || error)
         }
         if (!sent) keepPending = true
+        noteWhatsAppInbound(item.kind, sent ? 'replied' : 'reply_failed', sent)
         console.info('WhatsApp ChatGPT reply', { kind: item.kind, image: imageMedia, sent })
         rememberWhatsAppMessage(item.id)
         last = { handled: true, sent, sendError, response, piped: true }
@@ -3057,13 +3074,12 @@ export function registerAiRoutes(app) {
               const downloaded = await withTimeout(downloadItemMedia(item), 70000, 'image_download_timeout')
               const sniffed = downloaded.ok ? sniffImageMime(downloaded.bytes) : ''
               if (sniffed) imageMedia = true
-              const mime = sniffed || downloaded.mime || item.media?.mime || ''
               if (imageMedia && !downloaded.ok) {
                 response = 'PBMP could not download that image for ChatGPT just now. Send the image again.'
-              } else if (imageMedia && !sniffed && !isImageMime(mime) && item.kind !== 'image') {
+              } else if (imageMedia && !sniffed) {
                 response = 'PBMP could not read that image file for ChatGPT just now. Send the image again.'
-              } else if (imageMedia && downloaded.ok) {
-                visionData = imageDataUrl(downloaded.bytes, sniffed || (isImageMime(mime) ? mime : 'image/jpeg'))
+              } else if (imageMedia && downloaded.ok && sniffed) {
+                visionData = imageDataUrl(downloaded.bytes, sniffed)
               }
             }
             if (!response) response = await withTimeout(askCommonChat(sender, visionData), 90000, 'image_chat_timeout')

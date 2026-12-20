@@ -57,7 +57,11 @@ test('an audio webhook keeps the media id without returning the token', () => {
 test('media download uses the Graph lookup then fetches the short-lived url', async () => {
   const calls = []
   const fakeFetch = async (url, options = {}) => {
-    calls.push({ url: String(url), auth: options.headers?.Authorization || '' })
+    calls.push({
+      url: String(url),
+      auth: options.headers?.Authorization || '',
+      agent: options.headers?.['User-Agent'] || '',
+    })
     if (String(url).includes('/media-77')) {
       return {
         ok: true,
@@ -80,7 +84,30 @@ test('media download uses the Graph lookup then fetches the short-lived url', as
   assert.equal(calls[0].url.includes('media-77'), true)
   assert.equal(calls[0].url.includes('phone_number_id=123'), true)
   assert.equal(calls[1].url, 'https://example.test/file.ogg')
+  assert.equal(calls[1].agent, 'curl/8.5.0')
   assert.equal(JSON.stringify(result).includes('secret-token'), false)
+})
+
+test('media download rejects an HTML page instead of treating it as the file', async () => {
+  const fakeFetch = async (url) => {
+    if (String(url).includes('/media-html')) {
+      return {
+        ok: true,
+        json: async () => ({ url: 'https://example.test/file.jpeg', mime_type: 'image/jpeg' }),
+      }
+    }
+    return {
+      ok: true,
+      headers: { get: () => 'text/html' },
+      arrayBuffer: async () => Buffer.from('<html>login</html>'),
+    }
+  }
+  const result = await downloadWhatsAppMedia('media-html', {
+    WHATSAPP_TOKEN: 'secret-token',
+    WHATSAPP_PHONE_NUMBER_ID: '123',
+  }, fakeFetch)
+  assert.equal(result.ok, false)
+  assert.equal(result.error.message, 'media_download_not_a_file')
 })
 
 test('media download uses the webhook url when the media id lookup fails', async () => {

@@ -50,22 +50,48 @@ export function mediaFromMessage(msg) {
   }
 }
 
+function mediaHeaders(token) {
+  // lookaside.fbsbx.com can answer Node's default fetch with an HTML page.
+  return {
+    Authorization: `Bearer ${token}`,
+    'User-Agent': 'curl/8.5.0',
+  }
+}
+
+function looksLikeErrorBody(bytes) {
+  if (!bytes?.length) return true
+  const start = bytes.subarray(0, 64).toString('utf8').trim().toLowerCase()
+  return start.startsWith('<!doctype') || start.startsWith('<html') || start.startsWith('{')
+}
+
 async function fetchWhatsAppMediaUrl(url, token, fetchImpl) {
-  const file = await fetchImpl(String(url), {
-    headers: { Authorization: `Bearer ${token}` },
-    signal: AbortSignal.timeout(60000),
-  })
-  if (!file.ok) {
-    return {
-      ok: false,
-      bytes: null,
-      mime: '',
-      error: { code: file.status, type: 'download', message: 'media_download_failed' },
+  let lastError = { code: null, type: 'download', message: 'media_download_failed' }
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const file = await fetchImpl(String(url), {
+        headers: mediaHeaders(token),
+        signal: AbortSignal.timeout(20000),
+      })
+      if (!file.ok) {
+        lastError = { code: file.status, type: 'download', message: 'media_download_failed' }
+        continue
+      }
+      const bytes = Buffer.from(await file.arrayBuffer())
+      const mime = String(file.headers.get('content-type') || '').split(';')[0].trim()
+      if (looksLikeErrorBody(bytes)) {
+        lastError = { code: file.status, type: 'download', message: 'media_download_not_a_file' }
+        continue
+      }
+      return { ok: true, bytes, mime, error: null }
+    } catch (error) {
+      lastError = {
+        code: null,
+        type: 'network',
+        message: String(error?.message || 'media_download_failed').slice(0, 300),
+      }
     }
   }
-  const bytes = Buffer.from(await file.arrayBuffer())
-  const mime = String(file.headers.get('content-type') || '').split(';')[0].trim()
-  return { ok: true, bytes, mime, error: null }
+  return { ok: false, bytes: null, mime: '', error: lastError }
 }
 
 export async function downloadWhatsAppMedia(mediaId, env = process.env, fetchImpl = fetch, extra = {}) {
@@ -80,7 +106,7 @@ export async function downloadWhatsAppMedia(mediaId, env = process.env, fetchImp
     if (id) {
       const query = phoneId ? `?phone_number_id=${encodeURIComponent(phoneId)}` : ''
       const meta = await fetchImpl(`https://graph.facebook.com/v21.0/${encodeURIComponent(id)}${query}`, {
-        headers: { Authorization: `Bearer ${token}` },
+        headers: mediaHeaders(token),
         signal: AbortSignal.timeout(20000),
       })
       const info = await meta.json().catch(() => ({}))
