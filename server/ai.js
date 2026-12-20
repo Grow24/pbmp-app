@@ -26,6 +26,7 @@ import {
   claimWhatsAppMessage,
   checkWhatsAppGraph,
   isWhatsAppStatusOnly,
+  readWhatsAppStatuses,
   readWhatsAppTexts,
   rememberWhatsAppMessage,
   verifyWhatsAppChallenge,
@@ -33,7 +34,7 @@ import {
 } from './whatsapp-channel.js'
 import { followUpMessages, menuMessages, phraseForChoice, wantsMenu } from './whatsapp-interactive.js'
 import { cardChartPng, chartUrl, figureChartPng, projectChartPng, readChart, rememberChart } from './whatsapp-chart.js'
-import { sampleImageAsset, sampleImageCaption, sampleImageKind, sampleStoredImageAsset, sampleStoredImageCaption, sampleStoredImageKind, sampleVideoAsset, sampleVideoCaption, sampleVideoKind } from './whatsapp-sample.js'
+import { sampleImageAsset, sampleImageCaption, sampleImageKind, sampleStoredImageAsset, sampleStoredImageCaption, sampleStoredImageKind, sampleStoredPdfAsset, sampleStoredPdfCaption, sampleStoredPdfKind, sampleVideoAsset, sampleVideoCaption, sampleVideoKind } from './whatsapp-sample.js'
 import { storedRecordReply, wantsStoredRecord } from './whatsapp-links.js'
 import fs from 'node:fs'
 import {
@@ -59,6 +60,7 @@ import {
 import { buildUsageSnapshot, formatUsageReply, recordUsage, usagePageUrl, wantsUsageReport } from './openai-usage.js'
 import { downloadWhatsAppMedia, isWhatsAppImageMedia, sniffImageMime } from './whatsapp-media.js'
 import { finishWhatsAppJob, listPendingWhatsAppJobs, saveWhatsAppJob, saveWhatsAppJobReply } from './whatsapp-jobs.js'
+import { claimFailedOutboundRetry, markOutboundStatus, saveOutboundReceipt } from './whatsapp-delivery.js'
 import {
   callingUnavailableReply,
   sampleVoiceScript,
@@ -1996,6 +1998,7 @@ export function registerAiRoutes(app) {
         configured: shouldForwardWhatsAppWebhook(),
       },
       lastInbound: lastWhatsAppInbound,
+      lastDelivery: lastWhatsAppDelivery,
     })
   })
 
@@ -2008,8 +2011,11 @@ export function registerAiRoutes(app) {
   async function sendWhatsAppPayload(to, payload) {
     const token = String(process.env.WHATSAPP_TOKEN || '').trim()
     const phoneId = String(process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim()
-    const toDigits = String(to || '').replace(/[^\d]/g, '')
-    if (!token || !phoneId || !toDigits) {
+    const rawTo = String(to || '').trim()
+    const toDigits = rawTo.replace(/[^\d]/g, '')
+    const toPhone = toDigits.length >= 8 && toDigits.length <= 15 && !/[A-Za-z]/.test(rawTo) ? toDigits : ''
+    const toScoped = !toPhone && rawTo && rawTo !== 'whatsapp' ? rawTo.slice(0, 80) : ''
+    if (!token || !phoneId || (!toPhone && !toScoped)) {
       return { ok: false, error: { code: null, type: 'config', message: 'missing_token_phone_or_recipient' } }
     }
     let upstream
@@ -2022,7 +2028,7 @@ export function registerAiRoutes(app) {
         },
         body: JSON.stringify({
           messaging_product: 'whatsapp',
-          to: toDigits,
+          ...(toPhone ? { to: toPhone } : { recipient: toScoped }),
           ...payload,
         }),
         signal: AbortSignal.timeout(20000),
@@ -2036,13 +2042,27 @@ export function registerAiRoutes(app) {
       console.error('WhatsApp Graph send failed', {
         status: 0,
         phoneNumberId: phoneId,
-        toSuffix: toDigits.slice(-4),
+        toSuffix: (toPhone || toScoped).slice(-4),
         error: failed,
       })
       return { ok: false, error: failed }
     }
-    if (upstream.ok) return { ok: true, error: null }
     const body = await upstream.json().catch(() => ({}))
+    const messageId = String(body?.messages?.[0]?.id || '').trim()
+    if (upstream.ok && messageId) {
+      const replyText = payload?.type === 'text' ? String(payload?.text?.body || '') : ''
+      if (replyText) {
+        try {
+          await saveOutboundReceipt(pool, { id: messageId, recipient: toPhone || toScoped, text: replyText })
+        } catch (error) {
+          console.error('WhatsApp outbound receipt could not be stored', error?.message || error)
+        }
+      }
+      return { ok: true, id: messageId, error: null }
+    }
+    if (upstream.ok) {
+      return { ok: false, error: { code: null, type: 'delivery', message: 'missing_message_id' } }
+    }
     const err = body?.error || {}
     const error = {
       code: err.code || upstream.status,
@@ -2052,7 +2072,7 @@ export function registerAiRoutes(app) {
     console.error('WhatsApp Graph send failed', {
       status: upstream.status,
       phoneNumberId: phoneId,
-      toSuffix: toDigits.slice(-4),
+      toSuffix: (toPhone || toScoped).slice(-4),
       error,
     })
     return { ok: false, error }
@@ -2078,6 +2098,12 @@ export function registerAiRoutes(app) {
     kind: null,
     stage: null,
     replied: false,
+  }
+
+  const lastWhatsAppDelivery = {
+    at: null,
+    status: null,
+    errorCode: null,
   }
 
   function noteWhatsAppInbound(kind, stage, replied = false) {
@@ -2332,7 +2358,26 @@ export function registerAiRoutes(app) {
   app.post('/api/channels/whatsapp', async (req, res) => {
     // Copy Meta's inbound POST to WACRM (HTTP only). Does not Graph-send to the customer.
     scheduleWhatsAppWebhookForward(req)
-    if (isWhatsAppStatusOnly(req.body)) return res.json({ handled: false, ignored: 'status' })
+    if (isWhatsAppStatusOnly(req.body)) {
+      res.json({ handled: false, ignored: 'status' })
+      for (const status of readWhatsAppStatuses(req.body)) {
+        lastWhatsAppDelivery.at = new Date().toISOString()
+        lastWhatsAppDelivery.status = status.status || null
+        lastWhatsAppDelivery.errorCode = status.errorCode
+        try {
+          await markOutboundStatus(pool, status.id, status.status, status.errorCode)
+          if (status.status === 'failed') {
+            const retry = await claimFailedOutboundRetry(pool, status.id)
+            if (retry?.recipient && retry?.replyText) {
+              await sendWhatsAppText(retry.recipient, retry.replyText)
+            }
+          }
+        } catch (error) {
+          console.error('WhatsApp delivery status could not be handled', error?.message || error)
+        }
+      }
+      return
+    }
     const items = readWhatsAppTexts(req.body).slice(0, 5)
     if (!items.length) return res.status(400).json({ error: 'Message is required' })
 
@@ -2504,6 +2549,46 @@ export function registerAiRoutes(app) {
           })
         } catch (error) {
           console.error('WhatsApp inbox could not store the sample image', error?.message || error)
+        }
+        rememberWhatsAppMessage(item.id)
+        last = { handled: true, sent, sendError: sendResult.error || null, response: caption }
+        continue
+      }
+      const sampleStoredPdf = !chosen ? sampleStoredPdfKind(question) : ''
+      if (sampleStoredPdf) {
+        const asset = sampleStoredPdfAsset(sampleStoredPdf)
+        const caption = sampleStoredPdfCaption(sampleStoredPdf)
+        const uploaded = asset
+          ? await uploadWhatsAppMedia(asset.bytes, asset.mime, asset.filename)
+          : { ok: false, id: null, error: { code: null, type: 'config', message: 'sample_pdf_missing' } }
+        const sendResult = uploaded.ok
+          ? await sendWhatsAppPayload(item.from, {
+            type: 'document',
+            document: { id: uploaded.id, filename: asset.filename, caption },
+          })
+          : uploaded
+        const sent = Boolean(sendResult.ok)
+        const response = sent ? caption : 'PBMP could not send that PDF just now.'
+        if (!sent) {
+          const failSend = await sendWhatsAppText(item.from, response)
+          try {
+            await saveWhatsAppMessage(pool, { sender, direction: 'out', text: response, sent: Boolean(failSend.ok) })
+          } catch (error) {
+            console.error('WhatsApp inbox could not store the sample PDF error', error?.message || error)
+          }
+          rememberWhatsAppMessage(item.id)
+          last = { handled: true, sent: Boolean(failSend.ok), sendError: sendResult.error || failSend.error || null, response }
+          continue
+        }
+        try {
+          await saveWhatsAppMessage(pool, {
+            sender,
+            direction: 'out',
+            text: caption,
+            sent,
+          })
+        } catch (error) {
+          console.error('WhatsApp inbox could not store the sample PDF', error?.message || error)
         }
         rememberWhatsAppMessage(item.id)
         last = { handled: true, sent, sendError: sendResult.error || null, response: caption }

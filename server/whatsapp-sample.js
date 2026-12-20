@@ -7,9 +7,11 @@ import { sampleProductPng, sampleReceiptPng } from './whatsapp-chart.js'
 
 const SAMPLE_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'sample-images')
 const VIDEO_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'sample-videos')
+const PDF_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'sample-pdfs')
 const INVOICE_RECEIPT = 'invoice-home-receipt.jpg'
 const WHATSAPP_VIDEO_MAX_BYTES = 16 * 1024 * 1024
 const WHATSAPP_IMAGE_MAX_BYTES = 5 * 1024 * 1024
+const WHATSAPP_DOCUMENT_MAX_BYTES = 100 * 1024 * 1024
 const SAMPLE_VIDEOS = {
   video1: { filename: 'video1.mp4', caption: 'Video 1: concept-video.mp4' },
   video2: { filename: 'video2.mp4', caption: 'Video 2: WhatsApp Video 2026-02-05 at 12.42.46 PM.mp4' },
@@ -19,6 +21,11 @@ const SAMPLE_STORED_IMAGES = {
   image1: { filename: 'image1.png', caption: 'Image 1: image1.png' },
   image2: { filename: 'image2.png', caption: 'Image 2: image2.png' },
   image3: { filename: 'image3.png', caption: 'Image 3: image3.png' },
+}
+const SAMPLE_STORED_PDFS = {
+  pdf1: { filename: 'pdf1.pdf', caption: 'PDF 1: pdf1.pdf' },
+  pdf2: { filename: 'pdf2.pdf', caption: 'PDF 2: pdf2.pdf' },
+  pdf3: { filename: 'pdf3.pdf', caption: 'PDF 3: pdf3.pdf' },
 }
 
 function storedPhrase(text) {
@@ -75,6 +82,29 @@ export function sampleStoredImageKind(text) {
   if (value === 'image2') return 'image2'
   if (value === 'image3') return 'image3'
   return ''
+}
+
+export function sampleStoredPdfKind(text) {
+  const value = storedPhrase(text)
+  if (value === 'pdf1') return 'pdf1'
+  if (value === 'pdf2') return 'pdf2'
+  if (value === 'pdf3') return 'pdf3'
+  return ''
+}
+
+export function sampleStoredPdfCaption(kind) {
+  return SAMPLE_STORED_PDFS[kind]?.caption || ''
+}
+
+export function sampleStoredPdfAsset(kind) {
+  const item = SAMPLE_STORED_PDFS[kind]
+  if (!item) return null
+  const filePath = path.join(PDF_DIR, item.filename)
+  if (!fs.existsSync(filePath)) return null
+  const bytes = fs.readFileSync(filePath)
+  if (!bytes.length || bytes.length > WHATSAPP_DOCUMENT_MAX_BYTES) return null
+  if (!bytes.subarray(0, 5).equals(Buffer.from('%PDF-'))) return null
+  return { bytes, mime: 'application/pdf', filename: item.filename, caption: item.caption }
 }
 
 export function sampleStoredImageCaption(kind) {

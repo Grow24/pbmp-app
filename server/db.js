@@ -200,6 +200,18 @@ export async function ensureSchema() {
     )
   `)
   await pool.query(`
+    CREATE TABLE IF NOT EXISTS whatsapp_outbound_receipts (
+      wa_message_id VARCHAR(128) PRIMARY KEY,
+      recipient VARCHAR(80) NOT NULL,
+      reply_text MEDIUMTEXT NOT NULL,
+      status VARCHAR(24) NOT NULL DEFAULT 'accepted',
+      error_code INT NULL,
+      retries INT NOT NULL DEFAULT 0,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    )
+  `)
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS whatsapp_inbound_jobs (
       wa_message_id VARCHAR(128) PRIMARY KEY,
       item_json MEDIUMTEXT NOT NULL,

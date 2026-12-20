@@ -12,7 +12,7 @@ import {
 } from './whatsapp-location.js'
 import { cardChartPng, figureChartPng, sampleProductPng, sampleReceiptPng } from './whatsapp-chart.js'
 import { sampleImageAsset } from './whatsapp-sample.js'
-import { sampleImageCaption, sampleImageKind, sampleStoredImageAsset, sampleStoredImageCaption, sampleStoredImageKind, sampleVideoAsset, sampleVideoCaption, sampleVideoKind } from './whatsapp-sample.js'
+import { sampleImageCaption, sampleImageKind, sampleStoredImageAsset, sampleStoredImageCaption, sampleStoredImageKind, sampleStoredPdfAsset, sampleStoredPdfCaption, sampleStoredPdfKind, sampleVideoAsset, sampleVideoCaption, sampleVideoKind } from './whatsapp-sample.js'
 import { readStoredPin } from './whatsapp-location.js'
 import {
   checkoutPageUrl,
@@ -369,6 +369,31 @@ test('image1 image2 and image3 map to the stored WhatsApp sample images', () => 
   }
   assert.ok(first.bytes.length > 1000)
   assert.ok(first.bytes.length <= 5 * 1024 * 1024)
+})
+
+test('pdf1 pdf2 and pdf3 map to the stored WhatsApp sample PDFs', () => {
+  assert.equal(sampleStoredPdfKind('pdf1'), 'pdf1')
+  assert.equal(sampleStoredPdfKind('PDF 2'), 'pdf2')
+  assert.equal(sampleStoredPdfKind('pdf3.'), 'pdf3')
+  assert.equal(sampleStoredPdfKind('image1'), '')
+  assert.equal(sampleStoredPdfKind('what is in this pdf?'), '')
+  assert.equal(sampleStoredPdfCaption('pdf1'), 'PDF 1: pdf1.pdf')
+  assert.equal(sampleStoredPdfCaption('pdf2'), 'PDF 2: pdf2.pdf')
+  assert.equal(sampleStoredPdfCaption('pdf3'), 'PDF 3: pdf3.pdf')
+  const bodies = []
+  for (const kind of ['pdf1', 'pdf2', 'pdf3']) {
+    const asset = sampleStoredPdfAsset(kind)
+    assert.equal(asset.mime, 'application/pdf')
+    assert.equal(asset.filename, `${kind}.pdf`)
+    assert.equal(asset.bytes.subarray(0, 5).toString(), '%PDF-')
+    assert.ok(asset.bytes.length > 200)
+    assert.ok(asset.bytes.length <= 100 * 1024 * 1024)
+    bodies.push(asset.bytes.toString('latin1'))
+  }
+  assert.equal(new Set(bodies).size, 3)
+  assert.match(bodies[0], /strategy overview/)
+  assert.match(bodies[1], /delivery checklist/)
+  assert.match(bodies[2], /meeting note/)
 })
 
 test('sample image phrases send a labeled demo image, not a live photo', () => {

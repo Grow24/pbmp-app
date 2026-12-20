@@ -25,7 +25,7 @@ export function readWhatsAppTexts(body) {
         const kind = String(msg?.type || 'text')
         if (text || choice || kind === 'location' || MEDIA_KINDS.has(kind)) {
           const row = {
-            from: String(msg.from || 'whatsapp'),
+            from: whatsAppRecipient(msg, change?.value?.contacts),
             text: text || (kind === 'location' ? 'Shared location' : ''),
             choice,
             kind,
@@ -84,6 +84,42 @@ function messageChoice(msg) {
     || flowChoice
     || '',
   ).trim()
+}
+
+function phoneDigits(value) {
+  const digits = String(value || '').replace(/\D/g, '')
+  return digits.length >= 8 && digits.length <= 15 ? digits : ''
+}
+
+/** Prefer the WhatsApp phone id. A business-scoped id is only a fallback. */
+export function whatsAppRecipient(msg, contacts = []) {
+  const fromPhone = phoneDigits(msg?.from)
+  if (fromPhone) return fromPhone
+  for (const contact of contacts || []) {
+    const waId = phoneDigits(contact?.wa_id)
+    if (waId) return waId
+  }
+  const scoped = String(msg?.from_user_id || msg?.from || '').trim()
+  return scoped || 'whatsapp'
+}
+
+export function readWhatsAppStatuses(body) {
+  const found = []
+  for (const entry of body?.entry || []) {
+    for (const change of entry?.changes || []) {
+      for (const status of change?.value?.statuses || []) {
+        const id = String(status?.id || '').trim()
+        if (!id) continue
+        const error = status?.errors?.[0] || {}
+        found.push({
+          id,
+          status: String(status?.status || '').trim(),
+          errorCode: error.code == null ? null : Number(error.code) || null,
+        })
+      }
+    }
+  }
+  return found
 }
 
 export function isWhatsAppStatusOnly(body) {

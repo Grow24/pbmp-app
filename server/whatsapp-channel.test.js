@@ -5,7 +5,9 @@ import {
   claimWhatsAppMessage,
   checkWhatsAppGraph,
   isWhatsAppStatusOnly,
+  readWhatsAppStatuses,
   readWhatsAppTexts,
+  whatsAppRecipient,
   rememberWhatsAppMessage,
   verifyWhatsAppChallenge,
   whatsAppReady,
@@ -62,6 +64,30 @@ test('audio and video keep media ids and are not marked unsupported before speec
   assert.equal(video.text, 'list projects')
   assert.equal(video.unsupported, false)
   assert.equal(video.media.id, 'media-video-1')
+})
+
+test('an image reply uses the WhatsApp phone id when the sender phone is present', () => {
+  assert.equal(whatsAppRecipient({ from: '919800000000', from_user_id: 'IN.123' }, [{ wa_id: '919800000000' }]), '919800000000')
+  assert.equal(whatsAppRecipient({ from_user_id: 'IN.123' }, [{ wa_id: '919800000000' }]), '919800000000')
+})
+
+test('a failed delivery status keeps the Meta error code', () => {
+  const [status] = readWhatsAppStatuses({
+    entry: [{
+      changes: [{
+        value: {
+          statuses: [{
+            id: 'wamid.out',
+            status: 'failed',
+            errors: [{ code: 131026, title: 'Message undeliverable' }],
+          }],
+        },
+      }],
+    }],
+  })
+  assert.equal(status.id, 'wamid.out')
+  assert.equal(status.status, 'failed')
+  assert.equal(status.errorCode, 131026)
 })
 
 test('a delivery receipt is ignored', () => {
