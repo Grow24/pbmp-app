@@ -3,6 +3,7 @@ import test from 'node:test'
 import {
   callingUnavailableReply,
   prepareAudioChunks,
+  prepareWhatsAppVoice,
   splitSpeechText,
   splitWavChunks,
   sampleVoiceScript,
@@ -124,6 +125,23 @@ test('a long voice note is transcribed in every chunk, not only the first minute
   assert.equal(heard.ok, true)
   assert.equal(seen.length, 3)
   assert.equal(heard.text, 'part 1 of the two minute note part 2 of the two minute note part 3 of the two minute note')
+})
+
+test('a WhatsApp voice reply is re-encoded before upload', async () => {
+  const original = Buffer.from([9, 8, 7, 6])
+  const prepared = await prepareWhatsAppVoice(original, {
+    commandExists: async () => true,
+    runCommand: async (_command, args) => {
+      const outPath = args[args.length - 1]
+      const { writeFile } = await import('node:fs/promises')
+      await writeFile(outPath, Buffer.from([1, 2, 3]))
+      return { ok: true, stdout: '', stderr: '' }
+    },
+  })
+  assert.equal(prepared.ok, true)
+  assert.equal(prepared.converted, true)
+  assert.deepEqual([...prepared.bytes], [1, 2, 3])
+  assert.ok(prepared.bytes.length <= 512 * 1024)
 })
 
 test('ffmpeg readiness is a boolean and does not throw', async () => {

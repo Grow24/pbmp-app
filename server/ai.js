@@ -63,6 +63,7 @@ import { finishWhatsAppJob, listPendingWhatsAppJobs, saveWhatsAppJob, saveWhatsA
 import { claimFailedOutboundRetry, markOutboundStatus, saveOutboundReceipt } from './whatsapp-delivery.js'
 import {
   callingUnavailableReply,
+  prepareWhatsAppVoice,
   sampleVoiceScript,
   synthesizeVoice,
   transcribeAudio,
@@ -2000,6 +2001,7 @@ export function registerAiRoutes(app) {
       lastInbound: lastWhatsAppInbound,
       lastDelivery: lastWhatsAppDelivery,
       lastVoice: lastWhatsAppVoice,
+      lastTranscriptVoice,
     })
   })
 
@@ -2112,14 +2114,24 @@ export function registerAiRoutes(app) {
     ok: false,
     chars: 0,
     parts: 0,
+    bytes: 0,
     error: null,
   }
 
-  function noteWhatsAppVoice(ok, chars, parts, error = null) {
+  const lastTranscriptVoice = {
+    at: null,
+    ok: false,
+    chars: 0,
+    bytes: 0,
+    error: null,
+  }
+
+  function noteWhatsAppVoice(ok, chars, parts, error = null, bytes = 0) {
     lastWhatsAppVoice.at = new Date().toISOString()
     lastWhatsAppVoice.ok = Boolean(ok)
     lastWhatsAppVoice.chars = Number(chars) || 0
     lastWhatsAppVoice.parts = Number(parts) || 0
+    lastWhatsAppVoice.bytes = Number(bytes) || 0
     lastWhatsAppVoice.error = error ? String(error).slice(0, 180) : null
   }
 
@@ -2193,12 +2205,15 @@ export function registerAiRoutes(app) {
   }
 
   async function sendWhatsAppVoice(to, bytes) {
-    const uploaded = await uploadWhatsAppMedia(bytes, 'audio/ogg', 'reply.ogg')
-    if (!uploaded.ok) return uploaded
-    return sendWhatsAppPayload(to, {
+    const prepared = await prepareWhatsAppVoice(bytes)
+    const payload = prepared.ok && prepared.bytes?.length ? prepared.bytes : bytes
+    const uploaded = await uploadWhatsAppMedia(payload, 'audio/ogg', 'reply.ogg')
+    if (!uploaded.ok) return { ...uploaded, bytes: payload.length }
+    const sent = await sendWhatsAppPayload(to, {
       type: 'audio',
       audio: { id: uploaded.id, voice: true },
     })
+    return { ...sent, bytes: payload.length }
   }
 
   async function sendVoiceCopy(to, sender, text) {
@@ -2216,7 +2231,7 @@ export function registerAiRoutes(app) {
         sendResult = await sendWhatsAppVoice(to, bytes)
         if (!sendResult.ok) break
       }
-      noteWhatsAppVoice(Boolean(sendResult.ok), chars, clips.length, sendResult.ok ? null : (sendResult.error?.message || 'voice_send_failed'))
+      noteWhatsAppVoice(Boolean(sendResult.ok), chars, clips.length, sendResult.ok ? null : (sendResult.error?.message || 'voice_send_failed'), sendResult.bytes || 0)
       try {
         await saveWhatsAppMessage(pool, {
           sender,
@@ -2460,6 +2475,11 @@ export function registerAiRoutes(app) {
             let heardVoice = await sendVoiceCopy(item.from, sender, heard.text)
             if (!heardVoice.ok) heardVoice = await sendVoiceCopy(item.from, sender, heard.text)
             transcriptVoiceSent = Boolean(heardVoice.ok)
+            lastTranscriptVoice.at = new Date().toISOString()
+            lastTranscriptVoice.ok = transcriptVoiceSent
+            lastTranscriptVoice.chars = String(heard.text || '').length
+            lastTranscriptVoice.bytes = Number(heardVoice.bytes) || 0
+            lastTranscriptVoice.error = transcriptVoiceSent ? null : String(heardVoice.error?.message || 'transcript_voice_failed').slice(0, 180)
             if (!heardVoice.ok) {
               console.error('WhatsApp transcript voice could not be sent', heardVoice.error || null)
             }

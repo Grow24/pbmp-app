@@ -18,8 +18,9 @@ const CHUNK_SECONDS = 45
 const FFMPEG_TIMEOUT_MS = 60000
 const VOICE_TEXT_LIMIT = 16000
 // OpenAI speech accepts up to 4096 characters. A WhatsApp voice-note transcript
-// fits in one request, and that request returns the Opus file WhatsApp already accepts.
+// fits in one request. WhatsApp shows the voice play icon only when the file is 512 KB or smaller.
 const VOICE_CHUNK_CHARS = 4000
+const WHATSAPP_VOICE_MAX_BYTES = 512 * 1024
 
 function cleanPhrase(text) {
   return String(text || '').replace(/\s+/g, ' ').trim().toLowerCase()
@@ -364,6 +365,57 @@ export async function synthesizeVoice(text, config, fetchImpl = fetch, deps = {}
   const joined = await join(clips, deps)
   if (joined?.ok) return joined
   return { ok: false, bytes: null, mime: '', error: joined?.error || 'voice_join_failed', clips }
+}
+
+/** Re-encode speech to mono Opus small enough for a WhatsApp voice note. */
+export async function prepareWhatsAppVoice(bytes, deps = {}) {
+  if (!bytes?.length) return { ok: false, bytes: null, mime: '', error: 'empty_tts' }
+  const exists = deps.commandExists || commandExists
+  const run = deps.runCommand || runCommand
+  if (!(await exists('ffmpeg'))) {
+    return { ok: true, bytes, mime: 'audio/ogg', error: null, converted: false }
+  }
+  const dir = await mkdtemp(path.join(tmpdir(), 'pbmp-voice-'))
+  try {
+    const inputPath = path.join(dir, 'speech.ogg')
+    const outPath = path.join(dir, 'reply.ogg')
+    await writeFile(inputPath, bytes)
+    const converted = await run('ffmpeg', [
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-y',
+      '-i',
+      inputPath,
+      '-vn',
+      '-ac',
+      '1',
+      '-ar',
+      '48000',
+      '-c:a',
+      'libopus',
+      '-b:a',
+      '24k',
+      '-application',
+      'voip',
+      outPath,
+    ], 120000)
+    if (!converted.ok) {
+      console.error('WhatsApp voice convert failed', converted.stderr || '')
+      return { ok: true, bytes, mime: 'audio/ogg', error: null, converted: false }
+    }
+    const out = await readFile(outPath)
+    if (!out.length) return { ok: true, bytes, mime: 'audio/ogg', error: null, converted: false }
+    if (out.length > WHATSAPP_VOICE_MAX_BYTES) {
+      console.error('WhatsApp voice file is still larger than 512 KB', { bytes: out.length })
+    }
+    return { ok: true, bytes: out, mime: 'audio/ogg', error: null, converted: true }
+  } catch (error) {
+    console.error('WhatsApp voice convert failed', error?.message || error)
+    return { ok: true, bytes, mime: 'audio/ogg', error: null, converted: false }
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {})
+  }
 }
 
 async function joinOpusClips(clips, deps = {}) {
