@@ -2410,6 +2410,7 @@ export function registerAiRoutes(app) {
       const chosen = phraseForChoice(item.choice)
       let question = chosen || item.text
       let voiceIn = item.kind === 'audio'
+      let transcriptVoiceSent = false
       if (!chosen && !question && (item.kind === 'audio' || item.kind === 'video') && item.media) {
         const heard = await resolveMediaQuestion(item)
         if (heard.question) question = heard.question
@@ -2425,6 +2426,13 @@ export function registerAiRoutes(app) {
             })
           } catch (error) {
             console.error('WhatsApp inbox could not store the heard transcript', error?.message || error)
+          }
+          if (heardSend.ok && aiConfig().configured) {
+            const heardVoice = await sendVoiceCopy(item.from, sender, heard.text)
+            transcriptVoiceSent = Boolean(heardVoice.ok)
+            if (!heardVoice.ok) {
+              console.error('WhatsApp transcript voice could not be sent', heardVoice.error || null)
+            }
           }
         }
         if (!heard.question && heard.note) {
@@ -2756,7 +2764,7 @@ export function registerAiRoutes(app) {
           sent = Boolean(sendResult.ok)
           sendError = sendResult.error || null
         }
-        if (response && voiceIn && aiConfig().configured && !imageOut?.ok) {
+        if (response && voiceIn && !transcriptVoiceSent && aiConfig().configured && !imageOut?.ok) {
           const voiceResult = await sendVoiceCopy(item.from, sender, response)
           sent = sent && Boolean(voiceResult.ok)
           sendError = sendError || voiceResult.error || null
@@ -2919,7 +2927,7 @@ export function registerAiRoutes(app) {
           const sendResult = await sendWhatsAppText(item.from, response)
           sent = Boolean(sendResult.ok)
           sendError = sendResult.error || null
-          if (voiceIn && aiConfig().configured) {
+          if (voiceIn && !transcriptVoiceSent && aiConfig().configured) {
             const voiceResult = await sendVoiceCopy(item.from, sender, response)
             sent = sent && Boolean(voiceResult.ok)
             sendError = sendError || voiceResult.error || null
@@ -3074,7 +3082,7 @@ export function registerAiRoutes(app) {
       const sendResult = response ? await sendWhatsAppText(item.from, response) : { ok: false, error: null }
       let sent = Boolean(sendResult.ok)
       let sendError = sendResult.error || null
-      if (response && voiceIn && aiConfig().configured) {
+      if (response && voiceIn && !transcriptVoiceSent && aiConfig().configured) {
         const voiceResult = await sendVoiceCopy(item.from, sender, response)
         sent = sent && Boolean(voiceResult.ok)
         sendError = sendError || voiceResult.error || null

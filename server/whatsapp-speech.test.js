@@ -3,6 +3,7 @@ import test from 'node:test'
 import {
   callingUnavailableReply,
   prepareAudioChunks,
+  splitSpeechText,
   splitWavChunks,
   sampleVoiceScript,
   synthesizeVoice,
@@ -48,6 +49,36 @@ test('transcription and voice synthesis use the configured speech endpoints', as
   assert.equal(spoken.mime, 'audio/ogg')
   assert.deepEqual([...spoken.bytes], [9, 8, 7])
   assert.equal(JSON.stringify(heard).includes('secret-key'), false)
+  assert.equal(JSON.stringify(spoken).includes('secret-key'), false)
+})
+
+test('a long transcript is spoken in every piece, not cut to one short clip', async () => {
+  const config = { configured: true, key: 'secret-key', base: 'https://api.example.test/v1', ttsModel: 'tts-1', ttsVoice: 'alloy' }
+  const words = Array.from({ length: 220 }, (_, index) => `word${index + 1}`).join(' ')
+  assert.ok(words.length > 900)
+  const pieces = splitSpeechText(words)
+  assert.ok(pieces.length > 1)
+  assert.equal(pieces.join(' '), words)
+  const seen = []
+  const fakeFetch = async (url, options = {}) => {
+    assert.equal(String(url).endsWith('/audio/speech'), true)
+    const body = JSON.parse(options.body)
+    seen.push(body.input)
+    assert.equal(body.response_format, 'wav')
+    assert.ok(body.input.length <= 900)
+    return { ok: true, arrayBuffer: async () => Uint8Array.from([1, 2, seen.length]).buffer }
+  }
+  const spoken = await synthesizeVoice(words, config, fakeFetch, {
+    joinWavClipsToOpus: async (clips) => {
+      assert.equal(clips.length, pieces.length)
+      return { ok: true, bytes: Buffer.from([7, 7, 7]), mime: 'audio/ogg', error: null }
+    },
+  })
+  assert.equal(spoken.ok, true)
+  assert.equal(spoken.mime, 'audio/ogg')
+  assert.deepEqual([...spoken.bytes], [7, 7, 7])
+  assert.equal(seen.length, pieces.length)
+  assert.equal(seen.join(' '), words)
   assert.equal(JSON.stringify(spoken).includes('secret-key'), false)
 })
 

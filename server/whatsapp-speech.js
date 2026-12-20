@@ -16,6 +16,8 @@ import path from 'node:path'
 const TRANSCRIPT_LIMIT = 16000
 const CHUNK_SECONDS = 45
 const FFMPEG_TIMEOUT_MS = 60000
+const VOICE_TEXT_LIMIT = 16000
+const VOICE_CHUNK_CHARS = 900
 
 function cleanPhrase(text) {
   return String(text || '').replace(/\s+/g, ' ').trim().toLowerCase()
@@ -286,17 +288,32 @@ export async function transcribeAudio(bytes, mime, config, fetchImpl = fetch, pr
   return { ok: true, text: text.slice(0, TRANSCRIPT_LIMIT), error: null }
 }
 
-export async function synthesizeVoice(text, config, fetchImpl = fetch) {
-  if (!config?.configured || !config.key) {
-    return { ok: false, bytes: null, mime: '', error: 'speech_not_configured' }
-  }
-  const input = String(text || '')
+function cleanSpeechText(text) {
+  return String(text || '')
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/[#*_`>]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 900)
-  if (!input) return { ok: false, bytes: null, mime: '', error: 'empty_text' }
+}
+
+/** Keep each spoken piece short enough for one speech request. */
+export function splitSpeechText(text, limit = VOICE_CHUNK_CHARS) {
+  const value = cleanSpeechText(text)
+  if (!value) return []
+  if (value.length <= limit) return [value]
+  const parts = []
+  let rest = value
+  while (rest.length > limit) {
+    let cut = rest.lastIndexOf(' ', limit)
+    if (cut < Math.floor(limit * 0.6)) cut = limit
+    parts.push(rest.slice(0, cut).trim())
+    rest = rest.slice(cut).trim()
+  }
+  if (rest) parts.push(rest)
+  return parts.filter(Boolean)
+}
+
+async function speakChunk(input, config, fetchImpl, responseFormat) {
   const response = await fetchImpl(`${config.base}/audio/speech`, {
     method: 'POST',
     headers: {
@@ -307,7 +324,7 @@ export async function synthesizeVoice(text, config, fetchImpl = fetch) {
       model: String(config.ttsModel || 'tts-1'),
       voice: String(config.ttsVoice || 'alloy'),
       input,
-      response_format: 'opus',
+      response_format: responseFormat,
     }),
     signal: AbortSignal.timeout(120000),
   })
@@ -317,5 +334,83 @@ export async function synthesizeVoice(text, config, fetchImpl = fetch) {
   }
   const bytes = Buffer.from(await response.arrayBuffer())
   if (!bytes.length) return { ok: false, bytes: null, mime: '', error: 'empty_tts' }
-  return { ok: true, bytes, mime: 'audio/ogg', error: null }
+  return {
+    ok: true,
+    bytes,
+    mime: responseFormat === 'wav' ? 'audio/wav' : 'audio/ogg',
+    error: null,
+  }
+}
+
+async function joinWavClipsToOpus(clips, deps = {}) {
+  const exists = deps.commandExists || commandExists
+  const run = deps.runCommand || runCommand
+  if (!(await exists('ffmpeg'))) {
+    return { ok: false, bytes: null, mime: '', error: 'ffmpeg_missing' }
+  }
+  const dir = await mkdtemp(path.join(tmpdir(), 'pbmp-voice-'))
+  try {
+    const lines = []
+    for (let index = 0; index < clips.length; index += 1) {
+      const filePath = path.join(dir, `part_${String(index).padStart(3, '0')}.wav`)
+      await writeFile(filePath, clips[index])
+      lines.push(`file '${filePath.replace(/'/g, "'\\''")}'`)
+    }
+    const listPath = path.join(dir, 'list.txt')
+    const outPath = path.join(dir, 'reply.ogg')
+    await writeFile(listPath, `${lines.join('\n')}\n`)
+    const joined = await run('ffmpeg', [
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-y',
+      '-f',
+      'concat',
+      '-safe',
+      '0',
+      '-i',
+      listPath,
+      '-c:a',
+      'libopus',
+      '-b:a',
+      '32k',
+      '-ar',
+      '48000',
+      '-ac',
+      '1',
+      outPath,
+    ], 120000)
+    if (!joined.ok) {
+      console.error('WhatsApp voice join failed', joined.stderr || '')
+      return { ok: false, bytes: null, mime: '', error: 'voice_join_failed' }
+    }
+    const bytes = await readFile(outPath)
+    if (!bytes.length) return { ok: false, bytes: null, mime: '', error: 'empty_tts' }
+    return { ok: true, bytes, mime: 'audio/ogg', error: null }
+  } catch (error) {
+    console.error('WhatsApp voice join failed', error?.message || error)
+    return { ok: false, bytes: null, mime: '', error: 'voice_join_failed' }
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {})
+  }
+}
+
+export async function synthesizeVoice(text, config, fetchImpl = fetch, deps = {}) {
+  if (!config?.configured || !config.key) {
+    return { ok: false, bytes: null, mime: '', error: 'speech_not_configured' }
+  }
+  const input = cleanSpeechText(text).slice(0, VOICE_TEXT_LIMIT)
+  const parts = splitSpeechText(input)
+  if (!parts.length) return { ok: false, bytes: null, mime: '', error: 'empty_text' }
+  if (parts.length === 1) return speakChunk(parts[0], config, fetchImpl, 'opus')
+
+  const clips = []
+  for (const part of parts) {
+    let spoken = await speakChunk(part, config, fetchImpl, 'wav')
+    if (!spoken.ok) spoken = await speakChunk(part, config, fetchImpl, 'wav')
+    if (!spoken.ok) return spoken
+    clips.push(spoken.bytes)
+  }
+  const join = deps.joinWavClipsToOpus || joinWavClipsToOpus
+  return join(clips, deps)
 }
