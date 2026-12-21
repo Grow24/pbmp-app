@@ -216,7 +216,7 @@ function aiConfig() {
     ttsModel: envFirst('AI_TTS_MODEL') || 'tts-1',
     ttsVoice: envFirst('AI_TTS_VOICE') || 'alloy',
     transcribeModel: envFirst('AI_TRANSCRIBE_MODEL') || 'whisper-1',
-    imageModel: envFirst('AI_IMAGE_MODEL') || 'gpt-image-1',
+    imageModel: envFirst('AI_IMAGE_MODEL') || 'gpt-image-2.6-flare',
   }
 }
 
@@ -1797,8 +1797,8 @@ export function registerAiRoutes(app) {
     res.json(rows.map(mapConversation))
   })
 
-  async function askCommonChat(sender, imageData = '') {
-    const thread = await listWhatsAppThread(pool, sender)
+  async function askCommonChat(sender, imageData = '', latestQuestion = '') {
+    const thread = await listWhatsAppThread(pool, sender, 16)
     const history = thread
       .filter((row) => row.text)
       .slice(-16)
@@ -1806,6 +1806,11 @@ export function registerAiRoutes(app) {
         role: row.direction === 'out' ? 'assistant' : 'user',
         content: String(row.text).slice(0, 16000),
       }))
+    const latest = String(latestQuestion || '').trim()
+    const last = history[history.length - 1]
+    if (latest && !(last?.role === 'user' && last.content === latest)) {
+      history.push({ role: 'user', content: latest.slice(0, 16000) })
+    }
     if (imageData) {
       const last = history[history.length - 1]
       const caption = last?.role === 'user' ? String(last.content || '') : ''
@@ -1894,31 +1899,38 @@ export function registerAiRoutes(app) {
   async function generateCommonChatImage(prompt) {
     const config = aiConfig()
     if (!config.configured || !prompt) return { ok: false, bytes: null, mime: '', error: 'image_not_configured' }
-    const models = [config.imageModel, 'dall-e-3'].filter((model, index, all) => model && all.indexOf(model) === index)
+    const retired = new Set(['gpt-image-1', 'dall-e-2', 'dall-e-3'])
+    const preferred = retired.has(config.imageModel) ? '' : config.imageModel
+    const models = [preferred, 'gpt-image-2.6-flare', 'gpt-image-2.6-sunburst']
+      .filter((model, index, all) => model && all.indexOf(model) === index)
     let lastError = 'image_generation_failed'
     for (const model of models) {
-      const payload = {
-        model,
-        prompt: String(prompt).slice(0, 1000),
-        size: '1024x1024',
-      }
-      if (model === 'dall-e-3') payload.response_format = 'b64_json'
       const response = await fetch(`${config.base}/images/generations`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${config.key}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          model,
+          prompt: String(prompt).slice(0, 1000),
+          size: '1024x1024',
+        }),
         signal: AbortSignal.timeout(120000),
       })
       const json = await response.json().catch(() => ({}))
-      const b64 = json?.data?.[0]?.b64_json
+      const item = json?.data?.[0] || {}
+      const b64 = item.b64_json
       if (response.ok && b64) {
         const bytes = Buffer.from(b64, 'base64')
         if (bytes.length) return { ok: true, bytes, mime: 'image/png', error: null }
       }
+      if (response.ok && item.url) {
+        const downloaded = await downloadChatGptImage(item.url)
+        if (downloaded.ok) return downloaded
+      }
       lastError = String(json?.error?.message || `image_generation_failed_${response.status}`).slice(0, 300)
+      console.error('WhatsApp ChatGPT image generation failed', { model, error: lastError })
     }
     return { ok: false, bytes: null, mime: '', error: lastError }
   }
@@ -2833,7 +2845,7 @@ export function registerAiRoutes(app) {
             noteWhatsAppInbound(item.kind, visionData ? 'image_ready' : (response ? 'image_failed' : 'image_skipped'))
           }
           if (!response) {
-            const answer = await withTimeout(askCommonChat(sender, visionData), 90000, 'image_chat_timeout')
+            const answer = await withTimeout(askCommonChat(sender, visionData, question), 90000, 'image_chat_timeout')
             packet = withRequestedImage(answer?.parts || [], question)
             response = chatGptPacketText(packet) || String(answer?.text || '')
           }
@@ -3263,7 +3275,7 @@ export function registerAiRoutes(app) {
               }
             }
             if (!response) {
-              const answer = await withTimeout(askCommonChat(sender, visionData), 90000, 'image_chat_timeout')
+              const answer = await withTimeout(askCommonChat(sender, visionData, question), 90000, 'image_chat_timeout')
               const packet = withRequestedImage(answer?.parts || [], question)
               response = chatGptPacketText(packet) || String(answer?.text || '')
             }

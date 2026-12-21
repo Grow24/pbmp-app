@@ -61,16 +61,21 @@ export async function listWhatsAppThreads(pool) {
   }))
 }
 
-export async function listWhatsAppThread(pool, sender) {
+export async function listWhatsAppThread(pool, sender, limit = 500) {
   const clean = String(sender || '').replace(/[^\w.+-]/g, '').slice(0, 80)
   if (!clean) return []
+  const take = Math.max(1, Math.min(500, Number(limit) || 500))
   const [rows] = await pool.query(
     `SELECT public_id, sender, direction, text, sent, created_at
-     FROM whatsapp_messages
-     WHERE sender = ?
-     ORDER BY id ASC
-     LIMIT 500`,
-    [clean],
+     FROM (
+       SELECT public_id, sender, direction, text, sent, created_at, id
+       FROM whatsapp_messages
+       WHERE sender = ?
+       ORDER BY id DESC
+       LIMIT ?
+     ) recent
+     ORDER BY id ASC`,
+    [clean, take],
   )
   return rows.map((row) => ({
     id: row.public_id,
