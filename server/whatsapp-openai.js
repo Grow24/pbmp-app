@@ -41,6 +41,93 @@ export function readGeneratedImagePrompt(reply) {
   return match ? match[1].trim().slice(0, 1000) : ''
 }
 
+function imageFromPart(part) {
+  const url = String(part?.image_url?.url || part?.image_url || part?.url || '').trim()
+  const b64 = String(part?.b64_json || part?.image_base64 || '').trim()
+  if (b64) return { type: 'image', bytes: Buffer.from(b64, 'base64'), mime: 'image/png', url: '' }
+  if (url.startsWith('data:')) {
+    const match = url.match(/^data:([^;]+);base64,(.+)$/)
+    if (!match) return null
+    return { type: 'image', bytes: Buffer.from(match[2], 'base64'), mime: match[1], url: '' }
+  }
+  if (/^https?:\/\//i.test(url)) return { type: 'image', bytes: null, mime: '', url }
+  return null
+}
+
+/** Split a ChatGPT reply into the text and image parts, in the order they were written. */
+export function readChatGptPacket(reply) {
+  const parts = []
+  let buffer = []
+  const flush = () => {
+    const text = buffer.join('\n').trim()
+    if (text) parts.push({ type: 'text', text })
+    buffer = []
+  }
+  for (const line of String(reply || '').replace(/\r\n/g, '\n').split('\n')) {
+    const match = line.trim().match(/^GENERATE_IMAGE:\s*(.+)$/i)
+    if (match) {
+      flush()
+      parts.push({ type: 'image', prompt: match[1].trim().slice(0, 1000), bytes: null, mime: '', url: '' })
+    } else {
+      buffer.push(line)
+    }
+  }
+  flush()
+  return parts
+}
+
+export function readChatGptContent(content) {
+  if (typeof content === 'string' || content == null) return readChatGptPacket(content)
+  if (!Array.isArray(content)) return readChatGptPacket(String(content || ''))
+  const parts = []
+  for (const part of content) {
+    if (typeof part === 'string') {
+      parts.push(...readChatGptPacket(part))
+      continue
+    }
+    const image = imageFromPart(part)
+    if (image?.bytes?.length || image?.url) {
+      parts.push(image)
+      continue
+    }
+    const text = String(part?.text || '').trim()
+    if (text) parts.push(...readChatGptPacket(text))
+  }
+  return parts
+}
+
+export function chatGptPacketText(parts) {
+  return (Array.isArray(parts) ? parts : [])
+    .map((part) => (part?.type === 'image' ? `GENERATE_IMAGE: ${part.prompt || 'generated image'}` : String(part?.text || '').trim()))
+    .filter(Boolean)
+    .join('\n')
+}
+
+export function withRequestedImage(parts, question) {
+  const list = Array.isArray(parts) ? parts.slice() : []
+  if (!wantsGeneratedImage(question)) return list
+  if (list.some((part) => part?.type === 'image')) return list
+  list.push({ type: 'image', prompt: String(question || '').trim().slice(0, 1000), bytes: null, mime: '', url: '' })
+  return list
+}
+
+export function splitChatGptText(text, limit = 4000) {
+  const value = String(text || '').trim()
+  if (!value) return []
+  if (value.length <= limit) return [value]
+  const chunks = []
+  let rest = value
+  while (rest.length > limit) {
+    let cut = rest.lastIndexOf('\n', limit)
+    if (cut < Math.floor(limit * 0.6)) cut = rest.lastIndexOf(' ', limit)
+    if (cut < Math.floor(limit * 0.6)) cut = limit
+    chunks.push(rest.slice(0, cut).trim())
+    rest = rest.slice(cut).trim()
+  }
+  if (rest) chunks.push(rest)
+  return chunks.filter(Boolean)
+}
+
 export function imageDataUrl(bytes, mime) {
   if (!bytes?.length) return ''
   const type = String(mime || 'image/jpeg').split(';')[0].trim() || 'image/jpeg'

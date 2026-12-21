@@ -48,14 +48,16 @@ import {
 } from './whatsapp-location.js'
 import { configuredFlowId, flowMessage, wantsFlow } from './whatsapp-flow.js'
 import {
+  chatGptPacketText,
   closeOpenAiPipe,
   imageDataUrl,
   openAiPipeAccount,
   openOpenAiPipe,
-  readGeneratedImagePrompt,
+  readChatGptContent,
   readOpenAiConnect,
-  wantsGeneratedImage,
+  splitChatGptText,
   wantsOpenAiDisconnect,
+  withRequestedImage,
 } from './whatsapp-openai.js'
 import { buildUsageSnapshot, formatUsageReply, recordUsage, usagePageUrl, wantsUsageReport } from './openai-usage.js'
 import { downloadWhatsAppMedia, isWhatsAppImageMedia, sniffImageMime } from './whatsapp-media.js'
@@ -1826,14 +1828,67 @@ export function registerAiRoutes(app) {
           content: [
             'You are ChatGPT on the common OpenAI account, reached through a PBMP WhatsApp pipe.',
             'Answer the latest user message. Keep the reply suitable for WhatsApp.',
-            'If the user asks you to create, draw, or generate an image, reply with exactly one line: GENERATE_IMAGE: followed by a detailed image prompt.',
+            'Write the reply in the order it should be sent.',
+            'When an image belongs in the reply, put that image on its own line as GENERATE_IMAGE: followed by a detailed image prompt.',
+            'You may write text before, between, and after those image lines, and you may include more than one image line.',
             'Do not invent stored PBMP business figures.',
           ].join(' '),
         },
         ...history,
       ],
     })
-    return messageText(message.content).trim().slice(0, 4000)
+    const parts = readChatGptContent(message.content)
+    return {
+      text: chatGptPacketText(parts).slice(0, 12000),
+      parts,
+    }
+  }
+
+  async function downloadChatGptImage(url) {
+    const href = String(url || '').trim()
+    if (!/^https?:\/\//i.test(href)) return { ok: false, bytes: null, mime: '', error: 'image_url_missing' }
+    const upstream = await fetch(href, { signal: AbortSignal.timeout(30000) })
+    if (!upstream.ok) return { ok: false, bytes: null, mime: '', error: `image_download_failed_${upstream.status}` }
+    const bytes = Buffer.from(await upstream.arrayBuffer())
+    const mime = sniffImageMime(bytes) || String(upstream.headers.get('content-type') || '').split(';')[0].trim()
+    if (!bytes.length || !mime.startsWith('image/')) return { ok: false, bytes: null, mime: '', error: 'image_download_invalid' }
+    return { ok: true, bytes, mime, error: null }
+  }
+
+  async function sendChatGptPacket(to, parts) {
+    const list = Array.isArray(parts) ? parts : []
+    if (!list.length) return { ok: false, error: { code: null, type: 'delivery', message: 'empty_packet' } }
+    for (const part of list) {
+      if (part?.type === 'image') {
+        let image = part.bytes?.length
+          ? { ok: true, bytes: part.bytes, mime: part.mime || 'image/png' }
+          : part.url
+            ? await downloadChatGptImage(part.url)
+            : await generateCommonChatImage(part.prompt)
+        if (!image.ok) {
+          const failSend = await sendWhatsAppText(to, 'ChatGPT could not generate that image just now.')
+          if (!failSend.ok) return failSend
+          continue
+        }
+        const uploaded = await uploadWhatsAppImage(image.bytes, image.mime || 'image/png', 'chatgpt.png')
+        const imageResult = uploaded.ok
+          ? await sendWhatsAppPayload(to, {
+            type: 'image',
+            image: { id: uploaded.id },
+          })
+          : uploaded
+        if (!imageResult.ok) {
+          const failSend = await sendWhatsAppText(to, 'ChatGPT generated an image, but PBMP could not send it on WhatsApp just now.')
+          return failSend.ok ? imageResult : failSend
+        }
+        continue
+      }
+      for (const chunk of splitChatGptText(part?.text || '')) {
+        const textResult = await sendWhatsAppText(to, chunk)
+        if (!textResult.ok) return textResult
+      }
+    }
+    return { ok: true, error: null }
   }
 
   async function generateCommonChatImage(prompt) {
@@ -2760,7 +2815,7 @@ export function registerAiRoutes(app) {
         : ''
       if (piped && (question || imageMedia || item.kind === 'document')) {
         let response = ''
-        let imageOut = null
+        let packet = []
         try {
           let visionData = ''
           let downloaded = null
@@ -2777,51 +2832,33 @@ export function registerAiRoutes(app) {
             }
             noteWhatsAppInbound(item.kind, visionData ? 'image_ready' : (response ? 'image_failed' : 'image_skipped'))
           }
-          if (!response) response = await withTimeout(askCommonChat(sender, visionData), 90000, 'image_chat_timeout')
-          if (!response) response = 'ChatGPT did not return an answer just now. Send the image again.'
-          const imagePrompt = readGeneratedImagePrompt(response) || (wantsGeneratedImage(question) ? question : '')
-          if (imagePrompt) {
-            imageOut = await generateCommonChatImage(imagePrompt)
-            if (imageOut.ok) response = 'ChatGPT generated this image.'
-            else if (!response || readGeneratedImagePrompt(response)) {
-              response = 'ChatGPT could not generate that image just now.'
-            }
+          if (!response) {
+            const answer = await withTimeout(askCommonChat(sender, visionData), 90000, 'image_chat_timeout')
+            packet = withRequestedImage(answer?.parts || [], question)
+            response = chatGptPacketText(packet) || String(answer?.text || '')
+          }
+          if (!response) {
+            response = 'ChatGPT did not return an answer just now. Send the image again.'
+            packet = [{ type: 'text', text: response }]
           }
         } catch (error) {
           console.error('WhatsApp ChatGPT pipe failed', error?.message || error)
           response = 'The common ChatGPT account could not answer just now.'
+          packet = [{ type: 'text', text: response }]
         }
-        let sent = false
-        let sendError = null
-        if (imageOut?.ok) {
-          const uploaded = await uploadWhatsAppImage(imageOut.bytes, imageOut.mime || 'image/png', 'chatgpt.png')
-          const imageResult = uploaded.ok
-            ? await sendWhatsAppPayload(item.from, {
-              type: 'image',
-              image: { id: uploaded.id, caption: String(response || 'ChatGPT generated this image.').slice(0, 1024) },
-            })
-            : uploaded
-          sent = Boolean(imageResult.ok)
-          sendError = imageResult.error || null
-          if (!sent) {
-            const failSend = await sendWhatsAppText(item.from, 'ChatGPT generated an image, but PBMP could not send it on WhatsApp just now.')
-            sent = Boolean(failSend.ok)
-            sendError = sendError || failSend.error || null
-            response = 'ChatGPT generated an image, but PBMP could not send it on WhatsApp just now.'
-          }
-        } else {
-          const sendResult = response ? await sendWhatsAppText(item.from, response) : { ok: false, error: null }
-          sent = Boolean(sendResult.ok)
-          sendError = sendResult.error || null
-        }
-        if (response && voiceIn && !transcriptVoiceSent && aiConfig().configured && !imageOut?.ok) {
+        if (!packet.length && response) packet = [{ type: 'text', text: response }]
+        const packetSend = await sendChatGptPacket(item.from, packet)
+        let sent = Boolean(packetSend.ok)
+        let sendError = packetSend.error || null
+        const textOnly = packet.length > 0 && packet.every((part) => part.type === 'text')
+        if (response && textOnly && voiceIn && !transcriptVoiceSent && aiConfig().configured) {
           const voiceResult = await sendVoiceCopy(item.from, sender, response)
           sent = sent && Boolean(voiceResult.ok)
           sendError = sendError || voiceResult.error || null
         }
         if (response) {
           try {
-            await saveWhatsAppJobReply(pool, item.id, imageOut?.ok ? `[image] ${response}` : response)
+            await saveWhatsAppJobReply(pool, item.id, response)
           } catch (error) {
             console.error('WhatsApp inbound reply could not be stored', error?.message || error)
           }
@@ -2830,7 +2867,7 @@ export function registerAiRoutes(app) {
           await saveWhatsAppMessage(pool, {
             sender,
             direction: 'out',
-            text: imageOut?.ok ? `[image] ${response}` : response,
+            text: response,
             sent,
           })
         } catch (error) {
@@ -3225,7 +3262,11 @@ export function registerAiRoutes(app) {
                 visionData = imageDataUrl(downloaded.bytes, sniffed)
               }
             }
-            if (!response) response = await withTimeout(askCommonChat(sender, visionData), 90000, 'image_chat_timeout')
+            if (!response) {
+              const answer = await withTimeout(askCommonChat(sender, visionData), 90000, 'image_chat_timeout')
+              const packet = withRequestedImage(answer?.parts || [], question)
+              response = chatGptPacketText(packet) || String(answer?.text || '')
+            }
           } else if (question) {
             const asked = await askAgent(question, `whatsapp:${sender}`, sender)
             response = asked.status === 200 ? String(asked.body?.response || '') : ''
@@ -3237,7 +3278,10 @@ export function registerAiRoutes(app) {
         } catch (error) {
           console.error('WhatsApp inbound reply could not be stored', error?.message || error)
         }
-        const sendResult = await sendWhatsAppText(item.from, response)
+        const pipedReply = await openAiPipeAccount(pool, sender)
+        const sendResult = pipedReply
+          ? await sendChatGptPacket(item.from, withRequestedImage(readChatGptContent(response), question))
+          : await sendWhatsAppText(item.from, response)
         if (sendResult.ok) {
           await finishWhatsAppJob(pool, item.id)
           resumed += 1
