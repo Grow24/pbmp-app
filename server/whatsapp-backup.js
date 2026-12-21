@@ -47,6 +47,14 @@ export function readWhatsAppBackupCommand(text) {
     'syncthing',
     'pc backup',
   ].includes(value)) return 'transfer'
+  if ([
+    'store backup',
+    'store chat',
+    'import backup',
+    'export to database',
+    'save backup to database',
+    'database backup',
+  ].includes(value)) return 'store'
   return ''
 }
 
@@ -61,6 +69,8 @@ export function whatsAppBackupTransferText(filename = 'whatsapp-history.txt') {
     `3. Copy ${file} into that folder.`,
     `4. On the local PC, open Syncthing and share the same ${BACKUP_PC_FOLDER} folder with this phone.`,
     '5. When both devices are connected, Syncthing copies the file to the PC.',
+    '6. On the local PC, WhatsApp Chat Exporter reads that folder and stores the chat in the database.',
+    '7. To store the chat on the server, send store backup, or send the history file back to this chat.',
     'Another phone-to-PC transfer tool can be used in the same way.',
   ].join('\n')
 }
@@ -98,6 +108,8 @@ export function buildWhatsAppHistoryBackup({ sender, messages, savedAt = new Dat
     'This file is the chat history with the PBMP WhatsApp number.',
     'Download it on this phone to keep a copy.',
     `To copy it to a local PC, put this file in the Syncthing folder ${BACKUP_PC_FOLDER}.`,
+    'On the local PC, WhatsApp Chat Exporter reads that folder and stores the chat in the database.',
+    'To store the chat on the server, send store backup, or send this file back to the PBMP WhatsApp chat.',
     '',
   ]
   for (const row of rows) {
@@ -135,8 +147,10 @@ export function buildWhatsAppHistoryBackup({ sender, messages, savedAt = new Dat
       '',
       'This file keeps the newest messages. Older messages were left out because the full history was too large for one phone file.',
       'Download it on this phone to keep a copy.',
-      `To copy it to a local PC, put this file in the Syncthing folder ${BACKUP_PC_FOLDER}.`,
-      '',
+    `To copy it to a local PC, put this file in the Syncthing folder ${BACKUP_PC_FOLDER}.`,
+    'On the local PC, WhatsApp Chat Exporter reads that folder and stores the chat in the database.',
+    'To store the chat on the server, send store backup, or send this file back to the PBMP WhatsApp chat.',
+    '',
       ...kept,
       '',
     ].join('\n')

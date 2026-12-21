@@ -9,6 +9,7 @@
     "server": "node server/index.js",
     "start": "node server/index.js",
     "db:up": "docker compose up -d",
+    "whatsapp:import": "node scripts/import-whatsapp-chat.mjs",
     "prebuild": "npm install --include=dev --no-audit --no-fund",
     "build": "vite build",
     "typecheck": "tsc -b",

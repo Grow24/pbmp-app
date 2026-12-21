@@ -242,6 +242,32 @@ export async function ensureSchema() {
     )
   `)
   await pool.query(`
+    CREATE TABLE IF NOT EXISTS whatsapp_chat_exports (
+      id BIGINT AUTO_INCREMENT PRIMARY KEY,
+      source_file VARCHAR(255) NOT NULL,
+      source_sha256 CHAR(64) NOT NULL,
+      phone VARCHAR(40) NOT NULL DEFAULT '',
+      message_count INT NOT NULL DEFAULT 0,
+      exporter_version VARCHAR(32) NOT NULL DEFAULT '',
+      imported_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE KEY uniq_whatsapp_chat_export_sha (source_sha256)
+    )
+  `)
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS whatsapp_chat_export_messages (
+      id BIGINT AUTO_INCREMENT PRIMARY KEY,
+      export_id BIGINT NOT NULL,
+      line_no INT NOT NULL,
+      sent_at DATETIME NULL,
+      sender VARCHAR(40) NOT NULL,
+      from_me TINYINT NOT NULL DEFAULT 0,
+      body MEDIUMTEXT NOT NULL,
+      UNIQUE KEY uniq_whatsapp_chat_export_line (export_id, line_no),
+      CONSTRAINT fk_whatsapp_chat_export_messages
+        FOREIGN KEY (export_id) REFERENCES whatsapp_chat_exports(id) ON DELETE CASCADE
+    )
+  `)
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS whatsapp_locations (
       sender VARCHAR(80) PRIMARY KEY,
       latitude DECIMAL(10,7) NOT NULL,

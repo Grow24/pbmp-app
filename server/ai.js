@@ -70,6 +70,12 @@ import {
   whatsAppBackupCaption,
   whatsAppBackupTransferText,
 } from './whatsapp-backup.js'
+import {
+  ensureWhatsAppChatExportSchema,
+  importWhatsAppBackupText,
+  isWhatsAppHistoryBackupName,
+  whatsAppChatExportReply,
+} from './whatsapp-chat-export.js'
 import { downloadWhatsAppMedia, isWhatsAppImageMedia, sniffImageMime } from './whatsapp-media.js'
 import { finishWhatsAppJob, listPendingWhatsAppJobs, saveWhatsAppJob, saveWhatsAppJobReply } from './whatsapp-jobs.js'
 import { claimFailedOutboundRetry, markOutboundStatus, saveOutboundReceipt } from './whatsapp-delivery.js'
@@ -2281,6 +2287,32 @@ export function registerAiRoutes(app) {
     return { ok: true, response, error: transferSend.ok ? null : transferSend.error || null }
   }
 
+  async function deliverWhatsAppChatExport(to, sender, sourceText, sourceFile) {
+    await ensureWhatsAppChatExportSchema(pool)
+    const imported = await importWhatsAppBackupText(pool, {
+      sourceFile,
+      text: sourceText,
+    })
+    const response = whatsAppChatExportReply(imported)
+    const sendResult = await sendWhatsAppText(to, response)
+    return { ok: Boolean(sendResult.ok), response, error: sendResult.error || null }
+  }
+
+  async function storeWhatsAppHistoryOnServer(to, sender) {
+    const messages = await listWhatsAppHistory(pool, sender)
+    if (!messages.length) {
+      const response = 'No WhatsApp history is stored for this chat yet. Send backup first.'
+      const sendResult = await sendWhatsAppText(to, response)
+      return { ok: Boolean(sendResult.ok), response, error: sendResult.error || null }
+    }
+    const backup = buildWhatsAppHistoryBackup({ sender, messages })
+    return deliverWhatsAppChatExport(to, sender, backup.bytes.toString('utf8'), backup.filename)
+  }
+
+  function isWhatsAppHistoryBackupDocument(item) {
+    return item?.kind === 'document' && isWhatsAppHistoryBackupName(item?.media?.filename)
+  }
+
   async function sendDueWhatsAppBackups() {
     let senders = []
     try {
@@ -2903,6 +2935,53 @@ export function registerAiRoutes(app) {
         last = { handled: true, sent: delivered.ok, sendError: delivered.error || null, response: delivered.response }
         continue
       }
+      if (backupKind === 'store' || isWhatsAppHistoryBackupDocument(item)) {
+        let delivered = { ok: false, response: 'PBMP could not store the WhatsApp history in the database just now.', error: null }
+        try {
+          if (isWhatsAppHistoryBackupDocument(item)) {
+            const downloaded = await withTimeout(downloadItemMedia(item), 70000, 'backup_download_timeout')
+            if (!downloaded.ok || !downloaded.bytes?.length) {
+              const response = 'PBMP could not download that history file just now. Send the file again, or send store backup.'
+              const sendResult = await sendWhatsAppText(item.from, response)
+              delivered = { ok: Boolean(sendResult.ok), response, error: sendResult.error || downloaded.error || null }
+            } else {
+              delivered = await deliverWhatsAppChatExport(
+                item.from,
+                sender,
+                downloaded.bytes.toString('utf8'),
+                item.media?.filename || 'whatsapp-history.txt',
+              )
+            }
+          } else {
+            delivered = await storeWhatsAppHistoryOnServer(item.from, sender)
+          }
+        } catch (error) {
+          console.error('WhatsApp chat export failed', error?.message || error)
+          const failSend = await sendWhatsAppText(item.from, delivered.response)
+          delivered = { ok: false, response: delivered.response, error: failSend.error || null }
+        }
+        if (delivered.ok) {
+          try {
+            await saveWhatsAppJobReply(pool, item.id, delivered.response)
+          } catch (error) {
+            console.error('WhatsApp inbound reply could not be stored', error?.message || error)
+          }
+        }
+        try {
+          await saveWhatsAppMessage(pool, {
+            sender,
+            direction: 'out',
+            text: delivered.response,
+            sent: delivered.ok,
+          })
+        } catch (error) {
+          console.error('WhatsApp inbox could not store the chat export reply', error?.message || error)
+        }
+        if (!delivered.ok) keepPending = true
+        rememberWhatsAppMessage(item.id)
+        last = { handled: true, sent: delivered.ok, sendError: delivered.error || null, response: delivered.response }
+        continue
+      }
       if (backupKind) {
         let delivered = { ok: false, response: 'PBMP could not send the WhatsApp history backup just now.', error: null }
         try {
@@ -3406,6 +3485,35 @@ export function registerAiRoutes(app) {
         const question = String(item.text || '').trim()
         let response = String(item.replyText || '').trim()
         const backupKind = readWhatsAppBackupCommand(question)
+        if ((backupKind === 'store' || isWhatsAppHistoryBackupDocument(item)) && !response) {
+          const delivered = backupKind === 'store' && !isWhatsAppHistoryBackupDocument(item)
+            ? await storeWhatsAppHistoryOnServer(item.from, sender)
+            : await (async () => {
+              const downloaded = await withTimeout(downloadItemMedia(item), 70000, 'backup_download_timeout')
+              if (!downloaded.ok || !downloaded.bytes?.length) {
+                const fail = 'PBMP could not download that history file just now. Send the file again, or send store backup.'
+                const sendResult = await sendWhatsAppText(item.from, fail)
+                return { ok: Boolean(sendResult.ok), response: fail, error: sendResult.error || null }
+              }
+              return deliverWhatsAppChatExport(
+                item.from,
+                sender,
+                downloaded.bytes.toString('utf8'),
+                item.media?.filename || 'whatsapp-history.txt',
+              )
+            })()
+          response = delivered.response
+          if (delivered.ok) {
+            try {
+              await saveWhatsAppJobReply(pool, item.id, response)
+            } catch (error) {
+              console.error('WhatsApp inbound reply could not be stored', error?.message || error)
+            }
+            await finishWhatsAppJob(pool, item.id)
+            resumed += 1
+          }
+          continue
+        }
         if (backupKind && !response) {
           const delivered = await deliverWhatsAppHistoryBackup(item.from, sender, backupKind)
           response = delivered.response
