@@ -60,6 +60,15 @@ import {
   withRequestedImage,
 } from './whatsapp-openai.js'
 import { buildUsageSnapshot, formatUsageReply, recordUsage, usagePageUrl, wantsUsageReport } from './openai-usage.js'
+import {
+  buildWhatsAppHistoryBackup,
+  listDueWhatsAppBackups,
+  listWhatsAppHistory,
+  markWhatsAppBackupSent,
+  readWhatsAppBackupCommand,
+  setWhatsAppAutoBackup,
+  whatsAppBackupCaption,
+} from './whatsapp-backup.js'
 import { downloadWhatsAppMedia, isWhatsAppImageMedia, sniffImageMime } from './whatsapp-media.js'
 import { finishWhatsAppJob, listPendingWhatsAppJobs, saveWhatsAppJob, saveWhatsAppJobReply } from './whatsapp-jobs.js'
 import { claimFailedOutboundRetry, markOutboundStatus, saveOutboundReceipt } from './whatsapp-delivery.js'
@@ -2232,6 +2241,73 @@ export function registerAiRoutes(app) {
     return true
   }
 
+  async function deliverWhatsAppHistoryBackup(to, sender, kind) {
+    if (kind === 'auto-off') {
+      await setWhatsAppAutoBackup(pool, sender, false)
+      const response = 'Auto backup is off. Send backup when you want the WhatsApp history file on this phone.'
+      const sendResult = await sendWhatsAppText(to, response)
+      return { ok: Boolean(sendResult.ok), response, error: sendResult.error || null }
+    }
+    if (kind === 'auto-on') await setWhatsAppAutoBackup(pool, sender, true)
+    const messages = await listWhatsAppHistory(pool, sender)
+    if (!messages.length) {
+      const response = 'No WhatsApp history is stored for this chat yet.'
+      const sendResult = await sendWhatsAppText(to, response)
+      return { ok: Boolean(sendResult.ok), response, error: sendResult.error || null }
+    }
+    const backup = buildWhatsAppHistoryBackup({ sender, messages })
+    const caption = whatsAppBackupCaption(kind, backup.truncated)
+    const uploaded = await uploadWhatsAppMedia(backup.bytes, backup.mime, backup.filename)
+    const sendResult = uploaded.ok
+      ? await sendWhatsAppPayload(to, {
+        type: 'document',
+        document: { id: uploaded.id, filename: backup.filename, caption },
+      })
+      : uploaded
+    if (!sendResult.ok) {
+      const response = 'PBMP could not send the WhatsApp history backup just now. Send backup again.'
+      const failSend = await sendWhatsAppText(to, response)
+      return {
+        ok: false,
+        response,
+        error: sendResult.error || failSend.error || null,
+      }
+    }
+    await markWhatsAppBackupSent(pool, sender)
+    return { ok: true, response: caption, error: null }
+  }
+
+  async function sendDueWhatsAppBackups() {
+    let senders = []
+    try {
+      senders = await listDueWhatsAppBackups(pool)
+    } catch (error) {
+      console.error('WhatsApp auto backup list could not be read', error?.message || error)
+      return { sent: 0 }
+    }
+    let sent = 0
+    for (const sender of senders) {
+      try {
+        const delivered = await deliverWhatsAppHistoryBackup(sender, sender, 'auto')
+        if (!delivered.ok) continue
+        sent += 1
+        try {
+          await saveWhatsAppMessage(pool, {
+            sender,
+            direction: 'out',
+            text: delivered.response,
+            sent: true,
+          })
+        } catch (error) {
+          console.error('WhatsApp inbox could not store the auto backup', error?.message || error)
+        }
+      } catch (error) {
+        console.error('WhatsApp auto backup could not be sent', error?.message || error)
+      }
+    }
+    return { sent }
+  }
+
   async function sendWhatsAppText(to, text) {
     return sendWhatsAppPayload(to, {
       type: 'text',
@@ -2786,6 +2862,38 @@ export function registerAiRoutes(app) {
         last = { handled: true, sent, sendError: sendResult.error || null, response }
         continue
       }
+      const backupKind = !chosen ? readWhatsAppBackupCommand(question) : ''
+      if (backupKind) {
+        let delivered = { ok: false, response: 'PBMP could not send the WhatsApp history backup just now.', error: null }
+        try {
+          delivered = await deliverWhatsAppHistoryBackup(item.from, sender, backupKind)
+        } catch (error) {
+          console.error('WhatsApp history backup failed', error?.message || error)
+          const failSend = await sendWhatsAppText(item.from, delivered.response)
+          delivered = { ok: false, response: delivered.response, error: failSend.error || null }
+        }
+        if (delivered.ok) {
+          try {
+            await saveWhatsAppJobReply(pool, item.id, delivered.response)
+          } catch (error) {
+            console.error('WhatsApp inbound reply could not be stored', error?.message || error)
+          }
+        }
+        try {
+          await saveWhatsAppMessage(pool, {
+            sender,
+            direction: 'out',
+            text: delivered.response,
+            sent: delivered.ok,
+          })
+        } catch (error) {
+          console.error('WhatsApp inbox could not store the history backup reply', error?.message || error)
+        }
+        if (!delivered.ok) keepPending = true
+        rememberWhatsAppMessage(item.id)
+        last = { handled: true, sent: delivered.ok, sendError: delivered.error || null, response: delivered.response }
+        continue
+      }
       if (!chosen && wantsUsageReport(question)) {
         let response = 'Token usage could not be read just now.'
         try {
@@ -3257,6 +3365,21 @@ export function registerAiRoutes(app) {
         const sender = String(item.from || '').replace(/[^\w.+-]/g, '').slice(0, 80) || 'whatsapp'
         const question = String(item.text || '').trim()
         let response = String(item.replyText || '').trim()
+        const backupKind = readWhatsAppBackupCommand(question)
+        if (backupKind && !response) {
+          const delivered = await deliverWhatsAppHistoryBackup(item.from, sender, backupKind)
+          response = delivered.response
+          if (delivered.ok) {
+            try {
+              await saveWhatsAppJobReply(pool, item.id, response)
+            } catch (error) {
+              console.error('WhatsApp inbound reply could not be stored', error?.message || error)
+            }
+            await finishWhatsAppJob(pool, item.id)
+            resumed += 1
+          }
+          continue
+        }
         if (!response) {
           let imageMedia = isWhatsAppImageMedia(item)
           const piped = await openAiPipeAccount(pool, sender)
@@ -3620,5 +3743,5 @@ export function registerAiRoutes(app) {
     res.json({ ok: true, contentId })
   })
 
-  return { resumeWhatsAppJobs }
+  return { resumeWhatsAppJobs, sendDueWhatsAppBackups }
 }

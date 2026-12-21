@@ -234,6 +234,14 @@ export async function ensureSchema() {
     )
   `)
   await pool.query(`
+    CREATE TABLE IF NOT EXISTS whatsapp_history_backups (
+      sender VARCHAR(80) PRIMARY KEY,
+      auto_backup TINYINT NOT NULL DEFAULT 0,
+      last_sent_at TIMESTAMP NULL,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    )
+  `)
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS whatsapp_locations (
       sender VARCHAR(80) PRIMARY KEY,
       latitude DECIMAL(10,7) NOT NULL,

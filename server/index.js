@@ -542,6 +542,13 @@ async function start() {
     }
     resumeWhatsAppJobs()
     setInterval(resumeWhatsAppJobs, 20000)
+    const sendDueWhatsAppBackups = () => {
+      whatsappRoutes.sendDueWhatsAppBackups().catch((error) => {
+        console.error('WhatsApp auto backup could not run', error?.message || error)
+      })
+    }
+    sendDueWhatsAppBackups()
+    setInterval(sendDueWhatsAppBackups, 60 * 60 * 1000)
   })
 }
 
