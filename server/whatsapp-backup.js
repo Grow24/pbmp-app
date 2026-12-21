@@ -40,7 +40,29 @@ export function readWhatsAppBackupCommand(text) {
     'backup bhejo',
     'history backup',
   ].includes(value)) return 'manual'
+  if ([
+    'backup to pc',
+    'transfer to pc',
+    'transfer backup',
+    'syncthing',
+    'pc backup',
+  ].includes(value)) return 'transfer'
   return ''
+}
+
+export const BACKUP_PC_FOLDER = 'PBMP-WhatsApp-Backup'
+
+export function whatsAppBackupTransferText(filename = 'whatsapp-history.txt') {
+  const file = String(filename || 'whatsapp-history.txt').trim() || 'whatsapp-history.txt'
+  return [
+    'This WhatsApp history file can be transferred from this phone to a local PC with Syncthing.',
+    '1. Download the file on this phone.',
+    `2. On the phone, open Syncthing and share a folder named ${BACKUP_PC_FOLDER}.`,
+    `3. Copy ${file} into that folder.`,
+    `4. On the local PC, open Syncthing and share the same ${BACKUP_PC_FOLDER} folder with this phone.`,
+    '5. When both devices are connected, Syncthing copies the file to the PC.',
+    'Another phone-to-PC transfer tool can be used in the same way.',
+  ].join('\n')
 }
 
 export function formatBackupPhone(sender) {
@@ -75,6 +97,7 @@ export function buildWhatsAppHistoryBackup({ sender, messages, savedAt = new Dat
     '',
     'This file is the chat history with the PBMP WhatsApp number.',
     'Download it on this phone to keep a copy.',
+    `To copy it to a local PC, put this file in the Syncthing folder ${BACKUP_PC_FOLDER}.`,
     '',
   ]
   for (const row of rows) {
@@ -112,6 +135,7 @@ export function buildWhatsAppHistoryBackup({ sender, messages, savedAt = new Dat
       '',
       'This file keeps the newest messages. Older messages were left out because the full history was too large for one phone file.',
       'Download it on this phone to keep a copy.',
+      `To copy it to a local PC, put this file in the Syncthing folder ${BACKUP_PC_FOLDER}.`,
       '',
       ...kept,
       '',
@@ -133,9 +157,9 @@ export function whatsAppBackupCaption(kind, truncated = false) {
     ? 'Newest WhatsApp history is in this file. Download it on your phone to keep a copy.'
     : 'WhatsApp history backup. Download this file on your phone to keep a copy.'
   if (kind === 'auto' || kind === 'auto-on') {
-    return `${saved} Auto backup is on. PBMP will send a new file once a day while this chat is open. Send auto backup off to stop.`
+    return `${saved} Auto backup is on. PBMP will send a new file once a day while this chat is open. Send auto backup off to stop. The next message has the Syncthing steps for copying this file to a local PC.`
   }
-  return `${saved} Send backup again for a new copy. Send auto backup on to receive a new file once a day.`
+  return `${saved} Send backup again for a new copy. Send auto backup on to receive a new file once a day. The next message has the Syncthing steps for copying this file to a local PC.`
 }
 
 export async function listWhatsAppHistory(pool, sender) {

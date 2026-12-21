@@ -68,6 +68,7 @@ import {
   readWhatsAppBackupCommand,
   setWhatsAppAutoBackup,
   whatsAppBackupCaption,
+  whatsAppBackupTransferText,
 } from './whatsapp-backup.js'
 import { downloadWhatsAppMedia, isWhatsAppImageMedia, sniffImageMime } from './whatsapp-media.js'
 import { finishWhatsAppJob, listPendingWhatsAppJobs, saveWhatsAppJob, saveWhatsAppJobReply } from './whatsapp-jobs.js'
@@ -2274,7 +2275,10 @@ export function registerAiRoutes(app) {
       }
     }
     await markWhatsAppBackupSent(pool, sender)
-    return { ok: true, response: caption, error: null }
+    const transfer = whatsAppBackupTransferText(backup.filename)
+    const transferSend = await sendWhatsAppText(to, transfer)
+    const response = transferSend.ok ? `${caption}\n${transfer}` : caption
+    return { ok: true, response, error: transferSend.ok ? null : transferSend.error || null }
   }
 
   async function sendDueWhatsAppBackups() {
@@ -2863,6 +2867,42 @@ export function registerAiRoutes(app) {
         continue
       }
       const backupKind = !chosen ? readWhatsAppBackupCommand(question) : ''
+      if (backupKind === 'transfer') {
+        let delivered = { ok: false, response: 'PBMP could not send the WhatsApp history backup just now.', error: null }
+        try {
+          const messages = await listWhatsAppHistory(pool, sender)
+          if (messages.length) {
+            delivered = await deliverWhatsAppHistoryBackup(item.from, sender, 'manual')
+          } else {
+            const response = whatsAppBackupTransferText()
+            const sendResult = await sendWhatsAppText(item.from, response)
+            delivered = { ok: Boolean(sendResult.ok), response, error: sendResult.error || null }
+          }
+        } catch (error) {
+          console.error('WhatsApp backup transfer steps failed', error?.message || error)
+        }
+        if (delivered.ok) {
+          try {
+            await saveWhatsAppJobReply(pool, item.id, delivered.response)
+          } catch (error) {
+            console.error('WhatsApp inbound reply could not be stored', error?.message || error)
+          }
+        }
+        try {
+          await saveWhatsAppMessage(pool, {
+            sender,
+            direction: 'out',
+            text: delivered.response,
+            sent: delivered.ok,
+          })
+        } catch (error) {
+          console.error('WhatsApp inbox could not store the backup transfer reply', error?.message || error)
+        }
+        if (!delivered.ok) keepPending = true
+        rememberWhatsAppMessage(item.id)
+        last = { handled: true, sent: delivered.ok, sendError: delivered.error || null, response: delivered.response }
+        continue
+      }
       if (backupKind) {
         let delivered = { ok: false, response: 'PBMP could not send the WhatsApp history backup just now.', error: null }
         try {

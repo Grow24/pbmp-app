@@ -4,6 +4,7 @@ import {
   buildWhatsAppHistoryBackup,
   readWhatsAppBackupCommand,
   whatsAppBackupCaption,
+  whatsAppBackupTransferText,
 } from './whatsapp-backup.js'
 
 test('manual and auto backup phrases are read as whole commands', () => {
@@ -11,6 +12,8 @@ test('manual and auto backup phrases are read as whole commands', () => {
   assert.equal(readWhatsAppBackupCommand('Backup history'), 'manual')
   assert.equal(readWhatsAppBackupCommand('auto backup on'), 'auto-on')
   assert.equal(readWhatsAppBackupCommand('auto backup off'), 'auto-off')
+  assert.equal(readWhatsAppBackupCommand('backup to pc'), 'transfer')
+  assert.equal(readWhatsAppBackupCommand('Syncthing'), 'transfer')
   assert.equal(readWhatsAppBackupCommand('list projects'), '')
   assert.equal(readWhatsAppBackupCommand('please explain backup systems'), '')
 })
@@ -30,7 +33,10 @@ test('a history backup file keeps both sides of the chat in order', () => {
   assert.match(text, /Phone: \+91 93704 81881/)
   assert.match(text, /You: list projects/)
   assert.match(text, /PBMP: Stored projects are ready\./)
+  assert.match(text, /Syncthing folder PBMP-WhatsApp-Backup/)
   assert.ok(text.indexOf('You: list projects') < text.indexOf('PBMP: Stored projects are ready.'))
   assert.match(whatsAppBackupCaption('manual'), /Download this file on your phone/)
   assert.match(whatsAppBackupCaption('auto-on'), /Auto backup is on/)
+  assert.match(whatsAppBackupTransferText(backup.filename), /Syncthing copies the file to the PC/)
+  assert.match(whatsAppBackupTransferText(backup.filename), /whatsapp-history-2026-12-21\.txt/)
 })
