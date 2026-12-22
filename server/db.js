@@ -383,4 +383,22 @@ export async function ensureSchema() {
       PRIMARY KEY (sender, scope, provider, api_name)
     )
   `)
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS whatsapp_wait_sessions (
+      sender VARCHAR(80) PRIMARY KEY,
+      api_text TEXT NULL,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    )
+  `)
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS whatsapp_wait_materials (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      sender VARCHAR(80) NOT NULL,
+      kind VARCHAR(16) NOT NULL,
+      body_text TEXT NULL,
+      image_data MEDIUMTEXT NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      KEY sender_created (sender, id)
+    )
+  `)
 }

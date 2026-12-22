@@ -60,7 +60,30 @@ import {
   withRequestedImage,
 } from './whatsapp-openai.js'
 import { buildUsageSnapshot, formatUsageReply, recordUsage, usagePageUrl, wantsUsageReport } from './openai-usage.js'
-import { answerWhatsAppApiCall, readWhatsAppApiCall } from './whatsapp-api-call.js'
+import {
+  answerWhatsAppApiCall,
+  applyStoredApiConfig,
+  formatApiCallReply,
+  readWhatsAppApiCall,
+  runWhatsAppApiCall,
+} from './whatsapp-api-call.js'
+import {
+  clearWhatsAppWait,
+  loadWhatsAppWait,
+  materialImages,
+  materialText,
+  mergeWaitMaterialIntoApiCall,
+  readWhatsAppWaitKeyword,
+  saveWhatsAppWaitApi,
+  saveWhatsAppWaitMaterial,
+  startWhatsAppWait,
+  whatsAppWaitActive,
+  whatsAppWaitApiReply,
+  whatsAppWaitEmptyReply,
+  whatsAppWaitNothingReply,
+  whatsAppWaitSavedReply,
+  whatsAppWaitStartReply,
+} from './whatsapp-wait.js'
 import {
   loadWhatsAppApiConfig,
   readWhatsAppApiConfigCommand,
@@ -2176,6 +2199,145 @@ export function registerAiRoutes(app) {
     return downloadWhatsAppMedia(item?.media?.id, process.env, fetch, { url: item?.media?.url })
   }
 
+  async function askWaitLlm(text, images, piped) {
+    if (!aiConfig().configured) return { text: '', parts: [] }
+    const pictures = Array.isArray(images) ? images.filter(Boolean).slice(0, 4) : []
+    const body = String(text || '').trim() || 'Look at this material and answer.'
+    const content = pictures.length
+      ? [
+        { type: 'text', text: body },
+        ...pictures.map((url) => ({ type: 'image_url', image_url: { url } })),
+      ]
+      : body
+    const message = await completeOpenAi({
+      source: piped ? 'whatsapp-pipe' : 'whatsapp-wait',
+      messages: [
+        {
+          role: 'system',
+          content: piped
+            ? [
+              'You are ChatGPT on the common OpenAI account, reached through a PBMP WhatsApp pipe.',
+              'Answer the collected material. Keep the reply suitable for WhatsApp.',
+              'Write the reply in the order it should be sent.',
+              'When an image belongs in the reply, put that image on its own line as GENERATE_IMAGE: followed by a detailed image prompt.',
+              'Do not invent stored PBMP business figures.',
+            ].join(' ')
+            : 'You are the LLM reached through PBMP WhatsApp. Answer the collected material. Keep the reply suitable for WhatsApp.',
+        },
+        { role: 'user', content },
+      ],
+    })
+    const parts = readChatGptContent(message.content)
+    return {
+      text: (chatGptPacketText(parts) || messageText(message.content) || '').slice(0, 12000),
+      parts,
+    }
+  }
+
+  async function collectWhatsAppWaitMaterial(sender, item, question) {
+    const caption = String(question || item?.text || '').trim()
+    if (isWhatsAppImageMedia(item) || item?.kind === 'image') {
+      let imageData = ''
+      let note = caption && caption !== 'image' ? caption : 'Image received.'
+      try {
+        const downloaded = await withTimeout(downloadItemMedia(item), 70000, 'image_download_timeout')
+        const sniffed = downloaded.ok ? sniffImageMime(downloaded.bytes) : ''
+        if (downloaded.ok && sniffed) imageData = imageDataUrl(downloaded.bytes, sniffed)
+        else note = `${note} PBMP could not read the image bytes.`
+      } catch {
+        note = `${note} PBMP could not download the image.`
+      }
+      const count = await saveWhatsAppWaitMaterial(pool, sender, { kind: 'image', text: note, imageData })
+      return whatsAppWaitSavedReply(count)
+    }
+    if (item?.kind === 'video') {
+      const heard = caption ? `Video: ${caption}` : 'Video received.'
+      const count = await saveWhatsAppWaitMaterial(pool, sender, { kind: 'video', text: heard })
+      return whatsAppWaitSavedReply(count)
+    }
+    if (item?.kind === 'audio') {
+      const heard = caption ? `Voice note: ${caption}` : 'Voice note received.'
+      const count = await saveWhatsAppWaitMaterial(pool, sender, { kind: 'text', text: heard })
+      return whatsAppWaitSavedReply(count)
+    }
+    const text = caption || (item?.kind && item.kind !== 'text' ? `${item.kind} received.` : '')
+    if (!text) return 'PBMP is waiting. Send text, video, or images, then send Send.'
+    const count = await saveWhatsAppWaitMaterial(pool, sender, { kind: 'text', text })
+    return whatsAppWaitSavedReply(count)
+  }
+
+  async function answerWhatsAppWaitSend(sender) {
+    const bundle = await loadWhatsAppWait(pool, sender)
+    if (!bundle.active) return { response: whatsAppWaitNothingReply(), packet: null, clear: false }
+    if (!bundle.materials.length && !bundle.apiText) {
+      return { response: whatsAppWaitEmptyReply(), packet: null, clear: false }
+    }
+    if (bundle.apiText) {
+      const parsed = readWhatsAppApiCall(bundle.apiText)
+      if (!parsed) {
+        return { response: 'The saved API call could not be read. Send the API line again, then send Send.', packet: null, clear: false }
+      }
+      const call = applyStoredApiConfig(
+        mergeWaitMaterialIntoApiCall(parsed, bundle.materials, aiConfig().model),
+        splitStoredApiConfig(await loadWhatsAppApiConfig(pool, sender, parsed?.providerId, parsed?.api)),
+      )
+      const result = await runWhatsAppApiCall(call, process.env, fetch)
+      await clearWhatsAppWait(pool, sender)
+      return { response: formatApiCallReply(call, result), packet: null, clear: true }
+    }
+    const text = materialText(bundle.materials)
+    const images = materialImages(bundle.materials)
+    const piped = await openAiPipeAccount(pool, sender)
+    try {
+      const answer = await withTimeout(askWaitLlm(text, images, Boolean(piped)), 90000, 'wait_llm_timeout')
+      if (answer.text) {
+        await clearWhatsAppWait(pool, sender)
+        return {
+          response: answer.text,
+          packet: piped ? withRequestedImage(answer.parts || [], text) : null,
+          clear: true,
+        }
+      }
+    } catch (error) {
+      console.error('WhatsApp wait send to the LLM failed', error?.message || error)
+    }
+    if (text) {
+      const asked = await askAgent(text, `whatsapp:${sender}`, sender)
+      if (asked.status === 200 && asked.body?.response) {
+        await clearWhatsAppWait(pool, sender)
+        return { response: String(asked.body.response), packet: null, clear: true }
+      }
+    }
+    return { response: 'The LLM could not answer the waiting material just now. Send Send again.', packet: null, clear: false }
+  }
+
+  async function whatsAppWaitTurn(item, sender, question) {
+    const keyword = readWhatsAppWaitKeyword(item?.text || question)
+    if (keyword === 'wait') {
+      await startWhatsAppWait(pool, sender)
+      return { response: whatsAppWaitStartReply(), packet: null }
+    }
+    if (keyword === 'send') return answerWhatsAppWaitSend(sender)
+    let active = false
+    try {
+      active = await whatsAppWaitActive(pool, sender)
+    } catch (error) {
+      console.error('WhatsApp wait state could not be read', error?.message || error)
+      return null
+    }
+    if (!active) return null
+    const spoken = String(item?.text || question || '').trim()
+    if (readWhatsAppApiConfigCommand(spoken)) {
+      const saved = await saveWhatsAppApiConfig(pool, sender, spoken)
+      return { response: `${saved.response}\nPBMP is still waiting. Send Send when the material is ready.`, packet: null }
+    }
+    if (readWhatsAppApiCall(spoken)) {
+      await saveWhatsAppWaitApi(pool, sender, spoken)
+      return { response: whatsAppWaitApiReply(spoken), packet: null }
+    }
+    return { response: await collectWhatsAppWaitMaterial(sender, item, question), packet: null }
+  }
+
   function withTimeout(promise, ms, message) {
     let timer
     const timeout = new Promise((_, reject) => {
@@ -2646,7 +2808,17 @@ export function registerAiRoutes(app) {
       let question = chosen || item.text
       let voiceIn = item.kind === 'audio'
       let transcriptVoiceSent = false
-      if (!chosen && !question && (item.kind === 'audio' || item.kind === 'video') && item.media) {
+      let waitActive = false
+      try {
+        waitActive = await whatsAppWaitActive(pool, sender)
+      } catch (error) {
+        console.error('WhatsApp wait state could not be read', error?.message || error)
+      }
+      if (waitActive && !chosen && !question && (item.kind === 'audio' || item.kind === 'video') && item.media) {
+        const heard = await resolveMediaQuestion(item)
+        if (heard.question) question = heard.question
+        voiceIn = Boolean(heard.voiceIn) || voiceIn
+      } else if (!chosen && !question && (item.kind === 'audio' || item.kind === 'video') && item.media) {
         const heard = await resolveMediaQuestion(item)
         if (heard.question) question = heard.question
         voiceIn = Boolean(heard.voiceIn) || voiceIn
@@ -2711,6 +2883,50 @@ export function registerAiRoutes(app) {
         })
       } catch (error) {
         console.error('WhatsApp inbox could not store the incoming message', error?.message || error)
+      }
+      if (!chosen) {
+        let waitTurn = null
+        try {
+          waitTurn = await whatsAppWaitTurn(item, sender, question)
+        } catch (error) {
+          console.error('WhatsApp wait handling failed', error?.message || error)
+          if (waitActive || readWhatsAppWaitKeyword(item.text || question)) {
+            waitTurn = { response: 'PBMP could not hold that material just now. Send Wait and try again.', packet: null }
+          }
+        }
+        if (waitTurn?.response) {
+          const packet = Array.isArray(waitTurn.packet) && waitTurn.packet.length ? waitTurn.packet : null
+          const sendResult = packet
+            ? await sendChatGptPacket(item.from, packet)
+            : await sendWhatsAppText(item.from, waitTurn.response)
+          const sent = Boolean(sendResult.ok)
+          if (sent && waitTurn.clear) {
+            try {
+              await clearWhatsAppWait(pool, sender)
+            } catch (error) {
+              console.error('WhatsApp wait state could not be cleared', error?.message || error)
+            }
+          }
+          try {
+            await saveWhatsAppJobReply(pool, item.id, waitTurn.response)
+          } catch (error) {
+            console.error('WhatsApp inbound reply could not be stored', error?.message || error)
+          }
+          try {
+            await saveWhatsAppMessage(pool, {
+              sender,
+              direction: 'out',
+              text: waitTurn.response,
+              sent,
+            })
+          } catch (error) {
+            console.error('WhatsApp inbox could not store the wait reply', error?.message || error)
+          }
+          if (!sent) keepPending = true
+          rememberWhatsAppMessage(item.id)
+          last = { handled: true, sent, sendError: sendResult.error || null, response: waitTurn.response }
+          continue
+        }
       }
       if (wantsCalling(question)) {
         const response = callingUnavailableReply()
@@ -3549,6 +3765,27 @@ export function registerAiRoutes(app) {
         const sender = String(item.from || '').replace(/[^\w.+-]/g, '').slice(0, 80) || 'whatsapp'
         const question = String(item.text || '').trim()
         let response = String(item.replyText || '').trim()
+        if (!response) {
+          const waitTurn = await whatsAppWaitTurn(item, sender, question)
+          if (waitTurn?.response) {
+            response = waitTurn.response
+            try {
+              await saveWhatsAppJobReply(pool, item.id, response)
+            } catch (error) {
+              console.error('WhatsApp inbound reply could not be stored', error?.message || error)
+            }
+            const packet = Array.isArray(waitTurn.packet) && waitTurn.packet.length ? waitTurn.packet : null
+            const sendResult = packet
+              ? await sendChatGptPacket(item.from, packet)
+              : await sendWhatsAppText(item.from, response)
+            if (sendResult.ok) {
+              if (waitTurn.clear) await clearWhatsAppWait(pool, sender)
+              await finishWhatsAppJob(pool, item.id)
+              resumed += 1
+            }
+            continue
+          }
+        }
         const backupKind = readWhatsAppBackupCommand(question)
         if ((backupKind === 'store' || isWhatsAppHistoryBackupDocument(item)) && !response) {
           const delivered = backupKind === 'store' && !isWhatsAppHistoryBackupDocument(item)
