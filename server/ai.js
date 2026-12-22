@@ -62,6 +62,13 @@ import {
 import { buildUsageSnapshot, formatUsageReply, recordUsage, usagePageUrl, wantsUsageReport } from './openai-usage.js'
 import { answerWhatsAppApiCall, readWhatsAppApiCall } from './whatsapp-api-call.js'
 import {
+  loadWhatsAppApiConfig,
+  readWhatsAppApiConfigCommand,
+  redactWhatsAppApiConfigText,
+  saveWhatsAppApiConfig,
+  splitStoredApiConfig,
+} from './whatsapp-api-config.js'
+import {
   buildWhatsAppHistoryBackup,
   listDueWhatsAppBackups,
   listWhatsAppHistory,
@@ -2613,6 +2620,10 @@ export function registerAiRoutes(app) {
       if (!claimWhatsAppMessage(item.id)) continue
       markWhatsAppInFlight(item.id)
       try {
+        if (item.text && readWhatsAppApiConfigCommand(item.text)) {
+          await saveWhatsAppApiConfig(pool, item.from, item.text)
+          item.text = redactWhatsAppApiConfigText(item.text)
+        }
         await saveWhatsAppJob(pool, item)
       } catch (error) {
         console.error('WhatsApp inbound job could not be stored', error?.message || error)
@@ -2693,7 +2704,9 @@ export function registerAiRoutes(app) {
         await saveWhatsAppMessage(pool, {
           sender,
           direction: 'in',
-          text: item.text || question || item.kind,
+          text: readWhatsAppApiConfigCommand(item.text || question)
+            ? redactWhatsAppApiConfigText(item.text || question)
+            : (item.text || question || item.kind),
           waMessageId: item.id,
         })
       } catch (error) {
@@ -3014,10 +3027,37 @@ export function registerAiRoutes(app) {
         last = { handled: true, sent: delivered.ok, sendError: delivered.error || null, response: delivered.response }
         continue
       }
+      if (!chosen && readWhatsAppApiConfigCommand(question)) {
+        let response = 'The configuration could not be saved just now.'
+        try {
+          const saved = await saveWhatsAppApiConfig(pool, sender, question)
+          response = saved.response
+        } catch (error) {
+          console.error('WhatsApp API configuration could not be saved', error?.message || error)
+        }
+        const sendResult = await sendWhatsAppText(item.from, response)
+        const sent = Boolean(sendResult.ok)
+        try {
+          await saveWhatsAppMessage(pool, {
+            sender,
+            direction: 'out',
+            text: response,
+            sent,
+          })
+        } catch (error) {
+          console.error('WhatsApp inbox could not store the configuration reply', error?.message || error)
+        }
+        if (!sent) keepPending = true
+        rememberWhatsAppMessage(item.id)
+        last = { handled: true, sent, sendError: sendResult.error || null, response }
+        continue
+      }
       if (!chosen && readWhatsAppApiCall(question)) {
         let response = 'The API call could not be completed just now.'
         try {
-          response = await answerWhatsAppApiCall(question) || response
+          const call = readWhatsAppApiCall(question)
+          const stored = splitStoredApiConfig(await loadWhatsAppApiConfig(pool, sender, call.providerId, call.api))
+          response = await answerWhatsAppApiCall(question, process.env, fetch, stored) || response
         } catch (error) {
           console.error('WhatsApp API call failed', error?.message || error)
         }
@@ -3539,8 +3579,25 @@ export function registerAiRoutes(app) {
           }
           continue
         }
+        if (!response && readWhatsAppApiConfigCommand(question)) {
+          const saved = await saveWhatsAppApiConfig(pool, sender, question)
+          response = saved.response
+          try {
+            await saveWhatsAppJobReply(pool, item.id, response)
+          } catch (error) {
+            console.error('WhatsApp inbound reply could not be stored', error?.message || error)
+          }
+          const sendResult = await sendWhatsAppText(item.from, response)
+          if (sendResult.ok) {
+            await finishWhatsAppJob(pool, item.id)
+            resumed += 1
+          }
+          continue
+        }
         if (!response && readWhatsAppApiCall(question)) {
-          response = await answerWhatsAppApiCall(question) || 'The API call could not be completed just now.'
+          const call = readWhatsAppApiCall(question)
+          const stored = splitStoredApiConfig(await loadWhatsAppApiConfig(pool, sender, call.providerId, call.api))
+          response = await answerWhatsAppApiCall(question, process.env, fetch, stored) || 'The API call could not be completed just now.'
           try {
             await saveWhatsAppJobReply(pool, item.id, response)
           } catch (error) {

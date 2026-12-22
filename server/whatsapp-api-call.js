@@ -309,7 +309,7 @@ export function formatApiCallReply(call, result) {
 
 export async function runWhatsAppApiCall(call, env = process.env, fetchImpl = fetch) {
   if (call.error) return { ok: false, status: 0, error: call.error, payload: null }
-  const key = envFirst(env, call.provider.keyNames)
+  const key = String(call.configKey || '').trim() || envFirst(env, call.provider.keyNames)
   if (!key) {
     return {
       ok: false,
@@ -370,8 +370,19 @@ export async function runWhatsAppApiCall(call, env = process.env, fetchImpl = fe
   }
 }
 
-export async function answerWhatsAppApiCall(text, env = process.env, fetchImpl = fetch) {
-  const call = readWhatsAppApiCall(text, env)
+export function applyStoredApiConfig(call, stored) {
+  if (!call || call.error) return call
+  const config = stored && typeof stored === 'object' ? stored : {}
+  const input = { ...(config.input || {}), ...(call.input || {}) }
+  return {
+    ...call,
+    input,
+    configKey: String(config.key || '').trim(),
+  }
+}
+
+export async function answerWhatsAppApiCall(text, env = process.env, fetchImpl = fetch, stored = {}) {
+  const call = applyStoredApiConfig(readWhatsAppApiCall(text, env), stored)
   if (!call) return null
   const result = await runWhatsAppApiCall(call, env, fetchImpl)
   return formatApiCallReply(call, result)

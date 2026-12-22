@@ -372,4 +372,15 @@ export async function ensureSchema() {
       setting_value TEXT NOT NULL
     )
   `)
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS whatsapp_api_config (
+      sender VARCHAR(80) NOT NULL,
+      scope VARCHAR(16) NOT NULL,
+      provider VARCHAR(40) NOT NULL,
+      api_name VARCHAR(180) NOT NULL,
+      config_json MEDIUMTEXT NOT NULL,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      PRIMARY KEY (sender, scope, provider, api_name)
+    )
+  `)
 }
