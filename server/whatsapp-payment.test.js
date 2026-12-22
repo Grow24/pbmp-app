@@ -3,13 +3,17 @@ import { createHmac } from 'node:crypto'
 import test from 'node:test'
 import {
   MIN_PAYMENT_PAISE,
+  checkoutSuccessReply,
+  fetchCheckoutReceipt,
   paymentAmountPaise,
-  paymentLinkReply,
+  paymentCheckoutReply,
   paymentSuccessReply,
+  readCheckoutNotify,
   readPaymentLinkPaidEvent,
   verifyPaymentLinkCallback,
   verifyRazorpayWebhook,
   wantsWhatsAppPayment,
+  whatsappCheckoutUrl,
 } from './whatsapp-payment.js'
 
 test('PAYMENT is the WhatsApp payment keyword', () => {
@@ -19,13 +23,56 @@ test('PAYMENT is the WhatsApp payment keyword', () => {
   assert.equal(wantsWhatsAppPayment('payment record'), false)
 })
 
-test('the test payment amount stays at least Rs 99', () => {
+test('PAYMENT opens the PBMP checkout and the receipt names the amount and payer', () => {
   assert.equal(MIN_PAYMENT_PAISE, 9900)
   assert.equal(paymentAmountPaise({}), 9900)
-  assert.equal(paymentAmountPaise({ PBMP_PAYMENT_AMOUNT_PAISE: '100' }), 9900)
-  assert.equal(paymentAmountPaise({ PBMP_PAYMENT_AMOUNT_PAISE: '19900' }), 19900)
-  assert.match(paymentLinkReply('https://rzp.io/i/example'), /https:\/\/rzp\.io\/i\/example/)
+  const ref = 'ab'.repeat(16)
+  const url = whatsappCheckoutUrl(ref)
+  assert.equal(url, `https://payment.grow24.ai/?wa=${ref}`)
+  assert.match(paymentCheckoutReply(url), /https:\/\/payment\.grow24\.ai\//)
+  assert.match(paymentCheckoutReply(url), /amount paid and who paid/)
+  assert.match(
+    checkoutSuccessReply({
+      amountPaise: 9900,
+      payerName: 'Neha Shah',
+      paidTo: 'PBMP',
+      organization: 'WhatsApp Co',
+      paymentId: 'pay_whatsapp01',
+    }),
+    /Amount paid: Rs 99\.00[\s\S]*Paid by: Neha Shah[\s\S]*Paid to: PBMP/,
+  )
   assert.match(paymentSuccessReply({ amountPaise: 9900, paymentId: 'pay_123' }), /Payment successful/)
+})
+
+test('a checkout notice is accepted only with a payment id and checkout reference', () => {
+  const ref = 'cd'.repeat(16)
+  assert.deepEqual(readCheckoutNotify({ paymentId: 'pay_whatsapp01', whatsappRef: ref }), {
+    paymentId: 'pay_whatsapp01',
+    whatsappRef: ref,
+  })
+  assert.equal(readCheckoutNotify({ paymentId: 'pay_whatsapp01', whatsappRef: 'short' }), null)
+})
+
+test('the checkout receipt is read back from payment.grow24.ai', async () => {
+  const ref = 'ef'.repeat(16)
+  const receipt = await fetchCheckoutReceipt('pay_whatsapp01', ref, async (url) => {
+    assert.equal(url, `https://payment.grow24.ai/api/whatsapp-receipts/pay_whatsapp01?ref=${ref}`)
+    return {
+      ok: true,
+      json: async () => ({
+        status: 'captured',
+        paymentId: 'pay_whatsapp01',
+        whatsappRef: ref,
+        amountPaise: 9900,
+        payerName: 'Neha Shah',
+        organization: 'WhatsApp Co',
+        paidTo: 'PBMP',
+      }),
+    }
+  })
+  assert.equal(receipt.amountPaise, 9900)
+  assert.equal(receipt.payerName, 'Neha Shah')
+  assert.equal(receipt.paidTo, 'PBMP')
 })
 
 test('payment link callback and webhook signatures are checked', () => {

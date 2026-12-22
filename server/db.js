@@ -417,4 +417,18 @@ export async function ensureSchema() {
       KEY payment_link_id (payment_link_id)
     )
   `)
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS whatsapp_checkout_sessions (
+      checkout_ref VARCHAR(64) PRIMARY KEY,
+      sender VARCHAR(80) NOT NULL,
+      status VARCHAR(16) NOT NULL DEFAULT 'open',
+      payment_id VARCHAR(40) NULL,
+      amount_paise INT NULL,
+      payer_name VARCHAR(80) NULL,
+      paid_to VARCHAR(80) NULL,
+      notified_at TIMESTAMP NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      KEY sender_created (sender, created_at)
+    )
+  `)
 }

@@ -68,8 +68,8 @@ import {
   runWhatsAppApiCall,
 } from './whatsapp-api-call.js'
 import {
-  createWhatsAppPaymentLink,
-  paymentLinkButton,
+  paymentCheckoutButton,
+  startWhatsAppCheckout,
   wantsWhatsAppPayment,
 } from './whatsapp-payment.js'
 import {
@@ -2890,19 +2890,19 @@ export function registerAiRoutes(app) {
         console.error('WhatsApp inbox could not store the incoming message', error?.message || error)
       }
       if (!chosen && wantsWhatsAppPayment(question)) {
-        let response = 'The payment link could not be created just now.'
+        let response = 'The checkout link could not be created just now.'
         let link = ''
         try {
-          const created = await createWhatsAppPaymentLink(pool, sender)
+          const created = await startWhatsAppCheckout(pool, sender)
           response = created.response || response
           link = created.ok ? created.url : ''
         } catch (error) {
-          console.error('WhatsApp payment link could not be created', error?.message || error)
+          console.error('WhatsApp checkout link could not be created', error?.message || error)
         }
         const sendResult = await sendWhatsAppText(item.from, response)
         let sent = Boolean(sendResult.ok)
         if (sent && link) {
-          const linkResult = await sendWhatsAppPayload(item.from, paymentLinkButton(link))
+          const linkResult = await sendWhatsAppPayload(item.from, paymentCheckoutButton(link))
           sent = sent && Boolean(linkResult.ok)
         }
         try {
@@ -3802,8 +3802,8 @@ export function registerAiRoutes(app) {
         const question = String(item.text || '').trim()
         let response = String(item.replyText || '').trim()
         if (!response && wantsWhatsAppPayment(question)) {
-          const created = await createWhatsAppPaymentLink(pool, sender)
-          response = created.response || 'The payment link could not be created just now.'
+          const created = await startWhatsAppCheckout(pool, sender)
+          response = created.response || 'The checkout link could not be created just now.'
           try {
             await saveWhatsAppJobReply(pool, item.id, response)
           } catch (error) {
@@ -3812,7 +3812,7 @@ export function registerAiRoutes(app) {
           const sendResult = await sendWhatsAppText(item.from, response)
           let sent = Boolean(sendResult.ok)
           if (sent && created.ok && created.url) {
-            const linkResult = await sendWhatsAppPayload(item.from, paymentLinkButton(created.url))
+            const linkResult = await sendWhatsAppPayload(item.from, paymentCheckoutButton(created.url))
             sent = sent && Boolean(linkResult.ok)
           }
           if (sent) {
