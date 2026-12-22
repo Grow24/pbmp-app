@@ -60,6 +60,7 @@ import {
   withRequestedImage,
 } from './whatsapp-openai.js'
 import { buildUsageSnapshot, formatUsageReply, recordUsage, usagePageUrl, wantsUsageReport } from './openai-usage.js'
+import { answerWhatsAppApiCall, readWhatsAppApiCall } from './whatsapp-api-call.js'
 import {
   buildWhatsAppHistoryBackup,
   listDueWhatsAppBackups,
@@ -3013,6 +3014,30 @@ export function registerAiRoutes(app) {
         last = { handled: true, sent: delivered.ok, sendError: delivered.error || null, response: delivered.response }
         continue
       }
+      if (!chosen && readWhatsAppApiCall(question)) {
+        let response = 'The API call could not be completed just now.'
+        try {
+          response = await answerWhatsAppApiCall(question) || response
+        } catch (error) {
+          console.error('WhatsApp API call failed', error?.message || error)
+        }
+        const sendResult = await sendWhatsAppText(item.from, response)
+        const sent = Boolean(sendResult.ok)
+        try {
+          await saveWhatsAppMessage(pool, {
+            sender,
+            direction: 'out',
+            text: response,
+            sent,
+          })
+        } catch (error) {
+          console.error('WhatsApp inbox could not store the API reply', error?.message || error)
+        }
+        if (!sent) keepPending = true
+        rememberWhatsAppMessage(item.id)
+        last = { handled: true, sent, sendError: sendResult.error || null, response }
+        continue
+      }
       if (!chosen && wantsUsageReport(question)) {
         let response = 'Token usage could not be read just now.'
         try {
@@ -3509,6 +3534,20 @@ export function registerAiRoutes(app) {
             } catch (error) {
               console.error('WhatsApp inbound reply could not be stored', error?.message || error)
             }
+            await finishWhatsAppJob(pool, item.id)
+            resumed += 1
+          }
+          continue
+        }
+        if (!response && readWhatsAppApiCall(question)) {
+          response = await answerWhatsAppApiCall(question) || 'The API call could not be completed just now.'
+          try {
+            await saveWhatsAppJobReply(pool, item.id, response)
+          } catch (error) {
+            console.error('WhatsApp inbound reply could not be stored', error?.message || error)
+          }
+          const sendResult = await sendWhatsAppText(item.from, response)
+          if (sendResult.ok) {
             await finishWhatsAppJob(pool, item.id)
             resumed += 1
           }
