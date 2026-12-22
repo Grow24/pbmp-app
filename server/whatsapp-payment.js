@@ -71,14 +71,8 @@ export function whatsappCheckoutUrl(ref) {
   return `https://payment.grow24.ai/?wa=${token}`
 }
 
-export function paymentCheckoutReply(url) {
-  return [
-    'Open the PBMP checkout and complete the payment:',
-    'https://payment.grow24.ai/',
-    String(url || '').trim(),
-    'A successful checkout can move real money.',
-    'After the payment succeeds, this WhatsApp chat will receive the amount paid and who paid.',
-  ].filter(Boolean).join('\n')
+export function paymentCheckoutReply() {
+  return 'Open the PBMP checkout and complete the payment:'
 }
 
 export function paymentCheckoutButton(url) {
@@ -86,11 +80,11 @@ export function paymentCheckoutButton(url) {
     type: 'interactive',
     interactive: {
       type: 'cta_url',
-      body: { text: 'Open the PBMP checkout.' },
+      body: { text: paymentCheckoutReply() },
       action: {
         name: 'cta_url',
         parameters: {
-          display_text: 'Open checkout',
+          display_text: 'Open payment',
           url: String(url || '').trim(),
         },
       },
@@ -234,7 +228,7 @@ export async function startWhatsAppCheckout(pool, sender) {
     `INSERT INTO whatsapp_checkout_sessions (checkout_ref, sender, status) VALUES (?, ?, 'open')`,
     [checkoutRef, who],
   )
-  return { ok: true, checkoutRef, url, response: paymentCheckoutReply(url) }
+  return { ok: true, checkoutRef, url, response: paymentCheckoutReply() }
 }
 
 async function findCheckoutSession(pool, checkoutRef) {

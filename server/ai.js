@@ -2899,12 +2899,10 @@ export function registerAiRoutes(app) {
         } catch (error) {
           console.error('WhatsApp checkout link could not be created', error?.message || error)
         }
-        const sendResult = await sendWhatsAppText(item.from, response)
-        let sent = Boolean(sendResult.ok)
-        if (sent && link) {
-          const linkResult = await sendWhatsAppPayload(item.from, paymentCheckoutButton(link))
-          sent = sent && Boolean(linkResult.ok)
-        }
+        const sendResult = link
+          ? await sendWhatsAppPayload(item.from, paymentCheckoutButton(link))
+          : await sendWhatsAppText(item.from, response)
+        const sent = Boolean(sendResult.ok)
         try {
           await saveWhatsAppMessage(pool, {
             sender,
@@ -3809,12 +3807,10 @@ export function registerAiRoutes(app) {
           } catch (error) {
             console.error('WhatsApp inbound reply could not be stored', error?.message || error)
           }
-          const sendResult = await sendWhatsAppText(item.from, response)
-          let sent = Boolean(sendResult.ok)
-          if (sent && created.ok && created.url) {
-            const linkResult = await sendWhatsAppPayload(item.from, paymentCheckoutButton(created.url))
-            sent = sent && Boolean(linkResult.ok)
-          }
+          const sendResult = created.ok && created.url
+            ? await sendWhatsAppPayload(item.from, paymentCheckoutButton(created.url))
+            : await sendWhatsAppText(item.from, response)
+          const sent = Boolean(sendResult.ok)
           if (sent) {
             await finishWhatsAppJob(pool, item.id)
             resumed += 1

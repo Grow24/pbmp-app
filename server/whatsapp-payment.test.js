@@ -6,6 +6,7 @@ import {
   checkoutSuccessReply,
   fetchCheckoutReceipt,
   paymentAmountPaise,
+  paymentCheckoutButton,
   paymentCheckoutReply,
   paymentSuccessReply,
   readCheckoutNotify,
@@ -29,17 +30,28 @@ test('PAYMENT opens the PBMP checkout and the receipt names the amount and payer
   const ref = 'ab'.repeat(16)
   const url = whatsappCheckoutUrl(ref)
   assert.equal(url, `https://payment.grow24.ai/?wa=${ref}`)
-  assert.match(paymentCheckoutReply(url), /https:\/\/payment\.grow24\.ai\//)
-  assert.match(paymentCheckoutReply(url), /amount paid and who paid/)
-  assert.match(
+  assert.equal(paymentCheckoutReply(), 'Open the PBMP checkout and complete the payment:')
+  assert.equal(paymentCheckoutReply().includes('https://'), false)
+  const button = paymentCheckoutButton(url)
+  assert.equal(button.interactive.body.text, 'Open the PBMP checkout and complete the payment:')
+  assert.equal(button.interactive.action.parameters.url, url)
+  assert.equal(button.interactive.action.parameters.display_text, 'Open payment')
+  assert.equal(
     checkoutSuccessReply({
       amountPaise: 9900,
-      payerName: 'Neha Shah',
+      payerName: 'Sandeep seth',
       paidTo: 'PBMP',
-      organization: 'WhatsApp Co',
-      paymentId: 'pay_whatsapp01',
+      organization: 'Data science technologies',
+      paymentId: 'pay_UF3nx4ypGA0Xrq',
     }),
-    /Amount paid: Rs 99\.00[\s\S]*Paid by: Neha Shah[\s\S]*Paid to: PBMP/,
+    [
+      'Payment successful.',
+      'Amount paid: Rs 99.00.',
+      'Paid by: Sandeep seth.',
+      'Paid to: PBMP.',
+      'Organisation: Data science technologies.',
+      'Payment id: pay_UF3nx4ypGA0Xrq.',
+    ].join('\n'),
   )
   assert.match(paymentSuccessReply({ amountPaise: 9900, paymentId: 'pay_123' }), /Payment successful/)
 })
