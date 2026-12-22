@@ -11,6 +11,7 @@ import { registerAiRoutes } from './ai.js'
 import { ensureMcpServers, registerMcpRoutes } from './mcp.js'
 import { ensureBusinessRecords } from './mcp-records.js'
 import { registerPublicPages } from './public-pages.js'
+import { registerWhatsAppPaymentRoutes } from './whatsapp-payment.js'
 import { ffmpegReady } from './whatsapp-speech.js'
 
 dotenv.config()
@@ -22,7 +23,8 @@ app.use(express.json({
   limit: '12mb',
   verify: (req, _res, buf) => {
     // Keep Meta's exact bytes so a WACRM forward can reuse X-Hub-Signature-256.
-    if (req.method === 'POST' && String(req.originalUrl || req.url || '').startsWith('/api/channels/whatsapp')) {
+    const pathName = String(req.originalUrl || req.url || '')
+    if (req.method === 'POST' && (pathName.startsWith('/api/channels/whatsapp') || pathName.startsWith('/api/payments/razorpay/webhook'))) {
       req.rawBody = Buffer.from(buf)
     }
   },
@@ -498,6 +500,7 @@ app.delete('/api/filters/:id', async (req, res) => {
 const whatsappRoutes = registerAiRoutes(app)
 registerMcpRoutes(app)
 registerPublicPages(app)
+registerWhatsAppPaymentRoutes(app, pool)
 
 if (fs.existsSync(path.join(distDir, 'index.html'))) {
   app.use(express.static(distDir))

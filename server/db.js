@@ -401,4 +401,20 @@ export async function ensureSchema() {
       KEY sender_created (sender, id)
     )
   `)
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS whatsapp_payments (
+      reference_id VARCHAR(40) PRIMARY KEY,
+      sender VARCHAR(80) NOT NULL,
+      amount_paise INT NOT NULL,
+      payment_link_id VARCHAR(40) NULL,
+      payment_link_url TEXT NULL,
+      payment_id VARCHAR(40) NULL,
+      status VARCHAR(16) NOT NULL DEFAULT 'created',
+      notified_at TIMESTAMP NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      KEY sender_created (sender, created_at),
+      KEY payment_link_id (payment_link_id)
+    )
+  `)
 }
