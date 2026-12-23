@@ -73,6 +73,7 @@ import {
   wantsWhatsAppPayment,
 } from './whatsapp-payment.js'
 import { readWhatsAppToolCall, runWhatsAppToolCall } from './whatsapp-tool.js'
+import { readWhatsAppBacalhau, runWhatsAppBacalhau } from './whatsapp-bacalhau.js'
 import {
   clearWhatsAppWait,
   loadWhatsAppWait,
@@ -2938,6 +2939,25 @@ export function registerAiRoutes(app) {
         last = { handled: true, sent, sendError: sendResult.error || null, response }
         continue
       }
+      if (!chosen && readWhatsAppBacalhau(question)) {
+        const response = (await runWhatsAppBacalhau(question)) || 'Bacalhau could not run this request just now.'
+        const sendResult = await sendWhatsAppText(item.from, response)
+        const sent = Boolean(sendResult.ok)
+        try {
+          await saveWhatsAppMessage(pool, {
+            sender,
+            direction: 'out',
+            text: response,
+            sent,
+          })
+        } catch (error) {
+          console.error('WhatsApp inbox could not store the Bacalhau reply', error?.message || error)
+        }
+        if (!sent) keepPending = true
+        rememberWhatsAppMessage(item.id)
+        last = { handled: true, sent, sendError: sendResult.error || null, response }
+        continue
+      }
       if (!chosen) {
         let waitTurn = null
         try {
@@ -3839,6 +3859,20 @@ export function registerAiRoutes(app) {
         }
         if (!response && readWhatsAppToolCall(question)) {
           response = runWhatsAppToolCall(question) || 'The tool call could not be completed just now.'
+          try {
+            await saveWhatsAppJobReply(pool, item.id, response)
+          } catch (error) {
+            console.error('WhatsApp inbound reply could not be stored', error?.message || error)
+          }
+          const sendResult = await sendWhatsAppText(item.from, response)
+          if (sendResult.ok) {
+            await finishWhatsAppJob(pool, item.id)
+            resumed += 1
+          }
+          continue
+        }
+        if (!response && readWhatsAppBacalhau(question)) {
+          response = (await runWhatsAppBacalhau(question)) || 'Bacalhau could not run this request just now.'
           try {
             await saveWhatsAppJobReply(pool, item.id, response)
           } catch (error) {

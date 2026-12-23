@@ -9,6 +9,19 @@ RUN apk add --no-cache python3 py3-pip php openjdk21-jdk ffmpeg \
  && pip3 install --break-system-packages --no-cache-dir whatsapp-chat-exporter \
  && wtsexporter --help >/dev/null
 
+ARG BACALHAU_VERSION=v1.9.9
+RUN arch="$(uname -m)" \
+ && case "$arch" in \
+      x86_64) bacalhau_arch=amd64 ;; \
+      aarch64|arm64) bacalhau_arch=arm64 ;; \
+      *) echo "Unsupported Bacalhau architecture: $arch" && exit 1 ;; \
+    esac \
+ && wget -qO /tmp/bacalhau.tar.gz "https://get.bacalhau.org/releases/stable/${BACALHAU_VERSION}/bacalhau_${BACALHAU_VERSION}_linux_${bacalhau_arch}.tar.gz" \
+ && tar -xzf /tmp/bacalhau.tar.gz -C /tmp \
+ && install -m 0755 /tmp/bacalhau /usr/local/bin/bacalhau \
+ && rm -f /tmp/bacalhau.tar.gz /tmp/bacalhau \
+ && bacalhau version
+
 WORKDIR /app
 
 COPY package.json package-lock.json .npmrc ./

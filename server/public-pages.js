@@ -71,7 +71,7 @@ export function registerPublicPages(app) {
       </div>
       <div class="card">
         <h2>WhatsApp</h2>
-        <p>Send a stored question, or choose a stored question from the menu. Help page, project page, and product search open these stored pages. Send dashboard or open dashboard for a preview image and a button that opens the real workbench page. Payment page and checkout open the PBMP subscription payment page. A successful checkout can move real money. Payment record opens the stored payment record. Send token usage or remaining balance to read the usage report. Send Tool Math.js##(Sum(3,4)) to call a function inside a library.</p>
+        <p>Send a stored question, or choose a stored question from the menu. Help page, project page, and product search open these stored pages. Send dashboard or open dashboard for a preview image and a button that opens the real workbench page. Payment page and checkout open the PBMP subscription payment page. A successful checkout can move real money. Payment record opens the stored payment record. Send token usage or remaining balance to read the usage report. Send Tool Math.js##(Sum(3,4)) to call a function inside a library. Send Bacalhau to see the distributed computing cluster, or Bacalhau run to split a job across its compute nodes.</p>
       </div>
     `))
   })
