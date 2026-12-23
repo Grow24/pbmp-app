@@ -30,7 +30,9 @@ import {
   updateProjectStatus,
   updateRisk,
   validateStoredRule,
+  searchKnowledge,
 } from './mcp-records.js'
+import { researchTopic } from './research-client.js'
 
 const server = new McpServer({ name: 'pbmp-canvas', version: '0.2.0' })
 
@@ -437,7 +439,7 @@ server.registerTool(
   'get_sales',
   {
     title: 'Get sales actuals',
-    description: 'Return stored sales actuals for a product, geography, and date range. Use only for actuals. Do not use this for a forecast. If no row overlaps the range, say there is no stored actual.',
+    description: 'Return stored sales actuals for a product, geography, and date range, including the stored target, variance, shortfall, and achievement percent. PBMP calculates those figures. Use only for actuals. Do not use this for a forecast. If no row overlaps the range, say there is no stored actual.',
     inputSchema: salesInput,
     annotations: READ,
   },
@@ -457,7 +459,7 @@ server.registerTool(
   'get_sales_forecast',
   {
     title: 'Get sales forecast',
-    description: 'Return stored sales forecast rows. Use this for a forecast. Do not present these rows as actuals.',
+    description: 'Return stored sales forecast rows, including the stored target, variance, shortfall, and achievement percent. Use this for a forecast. Do not present these rows as actuals.',
     inputSchema: salesInput,
     annotations: READ,
   },
@@ -744,10 +746,37 @@ server.registerPrompt(
 )
 
 server.registerTool(
+  'search_knowledge',
+  {
+    title: 'Search stored knowledge',
+    description: 'Search stored PBMP policies and manuals. Use this for a policy or product-manual question. Do not invent a policy that is not in the result.',
+    inputSchema: {
+      query: z.string().describe('Words to search in stored titles and bodies'),
+      limit: z.number().int().min(1).max(10).optional(),
+    },
+    annotations: READ,
+  },
+  async ({ query, limit }) => run('search_knowledge', { query, limit }, async () => jsonText(await searchKnowledge(query, limit || 5))),
+)
+
+server.registerTool(
+  'research_topic',
+  {
+    title: 'Research a topic',
+    description: 'Ask the optional GPT Researcher MCP server to research a topic and return a cited report. If that server is not connected, say so. Do not invent sources.',
+    inputSchema: {
+      topic: z.string().describe('Research topic'),
+    },
+    annotations: READ,
+  },
+  async ({ topic }) => run('research_topic', { topic }, async () => jsonText(await researchTopic(topic))),
+)
+
+server.registerTool(
   'run_execution',
   {
     title: 'Run PBMP execution',
-    description: 'Ask the PBMP Execution Manager to run the approved sum workload locally or through Bacalhau. Use mode local-only to keep the data on this machine.',
+    description: 'Ask the PBMP Execution Manager to run the approved sum workload locally or through Bacalhau. Use mode local-only to keep the data on this machine. For sales versus target, use compare_sales_execution.',
     inputSchema: {
       numbers: z.array(z.number().int()).min(1).max(30).describe('Whole numbers to add'),
       mode: z.enum(['local-only', 'distributed-private', 'distributed-hybrid', 'auto']).optional().describe('Execution mode. Defaults to auto.'),
@@ -760,6 +789,35 @@ server.registerTool(
     const result = await submitExecution({
       workload: 'sum',
       numbers,
+      mode: selected,
+      dataLocation: selected === 'local-only' ? 'local' : 'any',
+      requireGpu: Boolean(require_gpu),
+      requester: 'mcp',
+      application: 'mcp',
+    }, { pool })
+    return jsonText(result)
+  }),
+)
+
+server.registerTool(
+  'compare_sales_execution',
+  {
+    title: 'Compare sales with target',
+    description: 'Ask the PBMP Execution Manager to compare stored-style revenue and target pairs locally or through Bacalhau. Use whole numbers. Do not invent a target that was not given.',
+    inputSchema: {
+      revenues: z.array(z.number().int()).min(1).max(30).describe('Whole revenue values'),
+      targets: z.array(z.number().int()).min(1).max(30).describe('Whole target values, one for each revenue'),
+      mode: z.enum(['local-only', 'distributed-private', 'distributed-hybrid', 'auto']).optional().describe('Execution mode. Defaults to auto.'),
+      require_gpu: z.boolean().optional().describe('Require a GPU-capable node'),
+    },
+    annotations: WRITE,
+  },
+  async ({ revenues, targets, mode, require_gpu }) => run('compare_sales_execution', { revenues, targets, mode, require_gpu }, async () => {
+    const selected = mode || 'auto'
+    const result = await submitExecution({
+      workload: 'sales_compare',
+      revenues,
+      targets,
       mode: selected,
       dataLocation: selected === 'local-only' ? 'local' : 'any',
       requireGpu: Boolean(require_gpu),

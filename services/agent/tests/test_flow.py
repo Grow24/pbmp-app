@@ -29,6 +29,7 @@ def test_only_existing_project_tools_are_bound():
         "get_ticket_status",
         "list_projects",
         "modify_ticket",
+        "search_knowledge",
         "validate_rule",
     ]
     legal = specialist_for("retrieve_rights")
@@ -38,6 +39,7 @@ def test_only_existing_project_tools_are_bound():
     assert specialist_for("retrieve_ticket_status").agent_id == "AGT.002"
     assert specialist_for("retrieve_dues").agent_id == "AGT.003"
     assert specialist_for("retrieve_governance_rule").agent_id == "AGT.004"
+    assert specialist_for("retrieve_knowledge").agent_id == "AGT.004"
 
 
 def test_missing_user_is_denied_before_a_tool_exists():
@@ -90,7 +92,7 @@ def test_unknown_request_does_not_call_a_tool():
     ))
     assert calls == []
     assert result["authorized"] is False
-    assert "not one PBMP can run" in result["response"]
+    assert "PBMP can answer stored" in result["response"]
 
 
 def test_society_reads_use_the_stored_tool_and_the_channel_society():
@@ -254,6 +256,18 @@ def test_sales_need_the_product_geography_and_dates_from_the_question():
     ))
     assert calls[0][0] == "get_sales_forecast"
 
+    calls.clear()
+    result = asyncio.run(run_agent(
+        "search the sales review policy",
+        "user-1",
+        "local",
+        mode="deterministic",
+        call_tool=fake_tool,
+    ))
+    assert calls[0][0] == "search_knowledge"
+    assert calls[0][1]["query"] == "search the sales review policy"
+    assert result["agent_id"] == "AGT.004"
+
 
 def test_project_status_uses_stored_actuals_only():
     calls = []
@@ -278,12 +292,26 @@ def test_a_sales_phrase_keeps_the_stored_revenue():
     from pbmp_agent.llm import keep_stored_figures
 
     reply = "The sales record is stored with product ID PBMP-CORE for geography IN."
-    result = '{"kind":"actual","rows":[{"revenue":4200000,"currency":"INR","gross_margin":1260000}]}'
+    result = '{"kind":"actual","rows":[{"revenue":4200000,"target":5000000,"shortfall":800000,"currency":"INR","gross_margin":1260000}]}'
     fixed = keep_stored_figures(reply, result)
     assert "4200000" in fixed
+    assert "5000000" in fixed
+    assert "800000" in fixed
     assert "1260000" in fixed
     assert "INR" in fixed
     again = keep_stored_figures(fixed, result)
+    assert again == fixed
+
+
+def test_a_policy_phrase_keeps_the_stored_body():
+    from pbmp_agent.llm import keep_stored_text
+
+    reply = "The record is stored. The data is as of 2026-04-02."
+    result = '{"rows":[{"title":"Sales review policy","body":"A sales review compares stored actual revenue with the stored target."}]}'
+    fixed = keep_stored_text(reply, result)
+    assert "Sales review policy" in fixed
+    assert "stored actual revenue" in fixed
+    again = keep_stored_text(fixed, result)
     assert again == fixed
 
 

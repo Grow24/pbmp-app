@@ -84,6 +84,7 @@ export async function ensureBusinessRecords() {
       period_end DATE NOT NULL,
       currency VARCHAR(16) NOT NULL DEFAULT 'INR',
       revenue DECIMAL(14,2) NOT NULL DEFAULT 0,
+      target_revenue DECIMAL(14,2) NOT NULL DEFAULT 0,
       units INT NOT NULL DEFAULT 0,
       gross_margin DECIMAL(14,2) NOT NULL DEFAULT 0,
       customer_count INT NOT NULL DEFAULT 0,
@@ -91,6 +92,8 @@ export async function ensureBusinessRecords() {
       INDEX idx_pbmp_sales_lookup (product_id, geography, kind)
     )
   `)
+  await ensureSalesTargetColumn()
+  await ensureKnowledgeRecords()
   await pool.query(`
     CREATE TABLE IF NOT EXISTS pbmp_requirements (
       id INT AUTO_INCREMENT PRIMARY KEY,
@@ -145,13 +148,42 @@ export async function ensureBusinessRecords() {
     )
     await pool.query(
       `INSERT INTO pbmp_sales
-        (product_id, geography, kind, period_start, period_end, currency, revenue, units, gross_margin, customer_count, data_as_of)
+        (product_id, geography, kind, period_start, period_end, currency, revenue, target_revenue, units, gross_margin, customer_count, data_as_of)
        VALUES
-        ('PBMP-CORE', 'IN', 'actual', '2026-01-01', '2026-03-31', 'INR', 4200000, 180, 1260000, 42, '2026-04-02'),
-        ('PBMP-CORE', 'IN', 'forecast', '2026-04-01', '2026-06-30', 'INR', 4600000, 200, 1400000, 48, '2026-04-02')`,
+        ('PBMP-CORE', 'IN', 'actual', '2026-01-01', '2026-03-31', 'INR', 4200000, 5000000, 180, 1260000, 42, '2026-04-02'),
+        ('PBMP-CORE', 'IN', 'forecast', '2026-04-01', '2026-06-30', 'INR', 4600000, 5000000, 200, 1400000, 48, '2026-04-02')`,
     )
   }
   await ensureSocietyRecords()
+}
+
+async function ensureSalesTargetColumn() {
+  const [columns] = await pool.query(
+    `SELECT COLUMN_NAME AS name
+     FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'pbmp_sales' AND COLUMN_NAME = 'target_revenue'`,
+  )
+  if (!columns.length) {
+    await pool.query('ALTER TABLE pbmp_sales ADD COLUMN target_revenue DECIMAL(14,2) NOT NULL DEFAULT 0 AFTER revenue')
+  }
+  await pool.query(
+    `UPDATE pbmp_sales
+     SET target_revenue = 5000000
+     WHERE product_id = 'PBMP-CORE' AND geography = 'IN' AND target_revenue = 0`,
+  )
+}
+
+export function salesComparison(row) {
+  const revenue = money(row.revenue)
+  const target = money(row.target_revenue)
+  const variance = Math.round((revenue - target) * 100) / 100
+  return {
+    revenue,
+    target,
+    variance,
+    shortfall: variance < 0 ? Math.abs(variance) : 0,
+    achievement_pct: target > 0 ? Math.round((revenue / target) * 1000) / 10 : null,
+  }
 }
 
 function societyId(value) {
@@ -633,26 +665,33 @@ export async function listBenefits(projectId) {
 
 export async function listSales({ productId, geography, startDate, endDate, kind }) {
   const [rows] = await pool.query(
-    `SELECT product_id, geography, kind, period_start, period_end, currency, revenue, units, gross_margin, customer_count, data_as_of
+    `SELECT product_id, geography, kind, period_start, period_end, currency, revenue, target_revenue, units, gross_margin, customer_count, data_as_of
      FROM pbmp_sales
      WHERE product_id = ? AND geography = ? AND kind = ?
        AND period_start <= ? AND period_end >= ?
      ORDER BY period_start`,
     [productId, geography, kind, endDate, startDate],
   )
-  return rows.map((row) => ({
-    product_id: row.product_id,
-    geography: row.geography,
-    kind: row.kind,
-    period_start: dateText(row.period_start),
-    period_end: dateText(row.period_end),
-    currency: row.currency,
-    revenue: money(row.revenue),
-    units: Number(row.units),
-    gross_margin: money(row.gross_margin),
-    customer_count: Number(row.customer_count),
-    data_as_of: dateText(row.data_as_of),
-  }))
+  return rows.map((row) => {
+    const compared = salesComparison(row)
+    return {
+      product_id: row.product_id,
+      geography: row.geography,
+      kind: row.kind,
+      period_start: dateText(row.period_start),
+      period_end: dateText(row.period_end),
+      currency: row.currency,
+      revenue: compared.revenue,
+      target: compared.target,
+      variance: compared.variance,
+      shortfall: compared.shortfall,
+      achievement_pct: compared.achievement_pct,
+      units: Number(row.units),
+      gross_margin: money(row.gross_margin),
+      customer_count: Number(row.customer_count),
+      data_as_of: dateText(row.data_as_of),
+    }
+  })
 }
 
 export async function insertRequirement({ projectId, title, body }) {
@@ -741,6 +780,77 @@ export const STATIC_RESOURCES = {
     'margin_pct = profit / revenue when revenue is not zero',
     'This resource is the written rule. It is not a live calculation over customer rows.',
   ].join('\n'),
+}
+
+async function ensureKnowledgeRecords() {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS pbmp_knowledge (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      slug VARCHAR(64) NOT NULL UNIQUE,
+      title VARCHAR(180) NOT NULL,
+      kind VARCHAR(32) NOT NULL,
+      body TEXT NOT NULL,
+      data_as_of DATE NULL
+    )
+  `)
+  const [existing] = await pool.query('SELECT slug FROM pbmp_knowledge LIMIT 1')
+  if (existing.length) return
+  await pool.query(
+    `INSERT INTO pbmp_knowledge (slug, title, kind, body, data_as_of) VALUES
+      ('sales-review-policy', 'Sales review policy', 'policy', 'A sales review compares stored actual revenue with the stored target. PBMP calculates variance, shortfall, and achievement percent. The model must not invent a target or a shortfall.', '2026-04-02'),
+      ('confidential-sales', 'Confidential sales access', 'policy', 'Stored sales figures are for an authenticated PBMP user. A customer channel must not receive another society''s sales. The language model does not decide this permission.', '2026-04-02'),
+      ('product-manual-core', 'PBMP-CORE product manual', 'manual', 'PBMP-CORE is the stored sample product. Geography IN is the stored sample market. Actuals and forecasts are separate rows. Forecasts must not be presented as actuals.', '2026-04-02')`,
+  )
+}
+
+export async function searchKnowledge(query, limit = 5) {
+  await ensureKnowledgeRecords()
+  const text = String(query || '').trim()
+  const size = Math.min(Math.max(Number(limit) || 5, 1), 10)
+  if (!text) {
+    const [rows] = await pool.query(
+      'SELECT slug, title, kind, body, data_as_of FROM pbmp_knowledge ORDER BY id LIMIT ?',
+      [size],
+    )
+    return { query: '', source: 'stored', rows: rows.map(knowledgeJson) }
+  }
+  const cleaned = text.replace(/[%_]/g, '')
+  const like = `%${cleaned}%`
+  const [exact] = await pool.query(
+    `SELECT slug, title, kind, body, data_as_of
+     FROM pbmp_knowledge
+     WHERE title LIKE ? OR body LIKE ? OR kind LIKE ?
+     ORDER BY id
+     LIMIT ?`,
+    [like, like, like, size],
+  )
+  if (exact.length) return { query: text, source: 'stored', rows: exact.map(knowledgeJson) }
+  const tokens = cleaned.toLowerCase().split(/[^a-z0-9]+/).filter((token) => token.length >= 4)
+  if (!tokens.length) return { query: text, source: 'stored', rows: [] }
+  const clauses = tokens.map(() => '(title LIKE ? OR body LIKE ? OR kind LIKE ?)').join(' OR ')
+  const params = tokens.flatMap((token) => {
+    const tokenLike = `%${token}%`
+    return [tokenLike, tokenLike, tokenLike]
+  })
+  const [rows] = await pool.query(
+    `SELECT slug, title, kind, body, data_as_of
+     FROM pbmp_knowledge
+     WHERE ${clauses}
+     ORDER BY id
+     LIMIT ?`,
+    [...params, size],
+  )
+  return { query: text, source: 'stored', rows: rows.map(knowledgeJson) }
+}
+
+function knowledgeJson(row) {
+  return {
+    slug: row.slug,
+    title: row.title,
+    kind: row.kind,
+    body: row.body,
+    data_as_of: dateText(row.data_as_of),
+  }
 }
 
 export async function logTool(name, args, resultText, isError) {

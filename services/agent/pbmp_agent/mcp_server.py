@@ -80,7 +80,7 @@ if "get_sales" in bound_tool_names():
         start_date: str,
         end_date: str,
     ) -> str:
-        """Read stored sales actuals. These rows are not a live finance feed."""
+        """Read stored sales actuals and the stored target comparison. These rows are not a live finance feed."""
         _guard(user_id, society_id)
         return await call_pbmp_tool("get_sales", {
             "product_id": product_id.strip(),
@@ -238,6 +238,15 @@ if "get_governance_rule" in bound_tool_names():
         if topic.strip():
             arguments["topic"] = topic.strip()
         return await call_pbmp_tool("get_governance_rule", arguments)
+
+
+if "search_knowledge" in bound_tool_names():
+
+    @mcp.tool
+    async def search_knowledge(user_id: str, society_id: str, query: str = "", limit: int = 5) -> str:
+        """Search stored PBMP policies and manuals. Do not invent a policy that is not in the result."""
+        _guard(user_id, society_id)
+        return await call_pbmp_tool("search_knowledge", {"query": query.strip(), "limit": limit})
 
 
 def main() -> None:

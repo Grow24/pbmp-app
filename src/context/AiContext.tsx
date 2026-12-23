@@ -342,6 +342,7 @@ export function AiProvider({ children }: { children: ReactNode }) {
           const agentResponse = await fetch('/api/ai/intentions', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
+            signal: AbortSignal.timeout(35000),
             body: JSON.stringify({
               conversationId: conversation?.id,
               projectId: project.id,

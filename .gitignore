@@ -33,6 +33,7 @@ wa-crm/
 
 # Python agent services
 .venv/
+.deps/
 __pycache__/
 .pytest_cache/
 *.pyc

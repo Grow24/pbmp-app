@@ -32,6 +32,7 @@ class StructuredIntention(BaseModel):
         "retrieve_sales",
         "retrieve_sales_forecast",
         "retrieve_governance_rule",
+        "retrieve_knowledge",
         "evaluate_project_status",
     ]
     project_id: str | None = None

@@ -1,5 +1,6 @@
 """One PBMP graph. The model interprets and phrases. PBMP validates, authorizes, and calls the tool."""
 
+import asyncio
 import json
 from typing import Any, TypedDict
 
@@ -54,11 +55,14 @@ def build_graph(call_tool, checkpointer=None):
 
     async def interpret_intention(state: AgentState) -> AgentState:
         try:
-            proposal: IntentionProposal = interpret(state["message"], state.get("mode"))
-        except Exception:
+            proposal: IntentionProposal = await asyncio.to_thread(
+                interpret, state["message"], state.get("mode")
+            )
+        except Exception as error:
+            detail = str(error).strip() or error.__class__.__name__
             return {
                 "intention": "unsupported",
-                "error": "The intention list could not be read.",
+                "error": f"The intention list could not be read. {detail}",
                 "authorized": False,
             }
         return {
@@ -83,8 +87,8 @@ def build_graph(call_tool, checkpointer=None):
         if state.get("intention") == "unsupported":
             return {
                 "error": (
-                    "PBMP can answer stored project, society, ticket, sales, and governance questions. "
-                    "Try list projects, what are the bye-laws, or calculate the penalty."
+                    "PBMP can answer stored project, society, ticket, sales, governance, and policy questions. "
+                    "Try list projects, what are the bye-laws, or search the sales review policy."
                 ),
                 "authorized": False,
             }
@@ -181,6 +185,8 @@ def build_graph(call_tool, checkpointer=None):
             arguments = {"society_id": society_id, "unit_id": state.get("unit_id")}
         elif intention == "retrieve_governance_rule":
             arguments = {"society_id": society_id, "topic": state.get("topic")}
+        elif intention == "retrieve_knowledge":
+            arguments = {"query": state.get("topic") or state.get("message"), "limit": state.get("limit") or 5}
         elif intention in {"retrieve_sales", "retrieve_sales_forecast"}:
             arguments = {
                 "product_id": state.get("product_id"),
@@ -204,7 +210,9 @@ def build_graph(call_tool, checkpointer=None):
     async def phrase(state: AgentState) -> AgentState:
         if state.get("error"):
             return {"response": state["error"], "authorized": bool(state.get("authorized"))}
-        text = formulate(state["intention"], state.get("tool_result") or "", state.get("mode"))
+        text = await asyncio.to_thread(
+            formulate, state["intention"], state.get("tool_result") or "", state.get("mode")
+        )
         return {"response": text}
 
     graph = StateGraph(AgentState)

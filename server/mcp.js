@@ -60,19 +60,29 @@ export async function ensureMcpServers() {
     )
   `)
   const [rows] = await pool.query('SELECT COUNT(*) AS count FROM mcp_servers')
-  if (Number(rows[0].count) > 0) return
+  if (!Number(rows[0].count)) {
+    await pool.query(
+      `INSERT INTO mcp_servers (slug, name, transport, command, args_json, url, headers_json, is_active)
+       VALUES (?,?,?,?,?,?,?,1)`,
+      [
+        'pbmp-canvas',
+        'PBMP canvas',
+        'stdio',
+        process.execPath,
+        JSON.stringify([builtinScript]),
+        null,
+        '{}',
+      ],
+    )
+  }
+  const researcherUrl = String(process.env.GPT_RESEARCHER_MCP_URL || '').trim()
+  if (!researcherUrl || researcherUrl.includes('${')) return
+  const [existing] = await pool.query('SELECT id FROM mcp_servers WHERE slug = ? LIMIT 1', ['gpt-researcher'])
+  if (existing.length) return
   await pool.query(
     `INSERT INTO mcp_servers (slug, name, transport, command, args_json, url, headers_json, is_active)
      VALUES (?,?,?,?,?,?,?,1)`,
-    [
-      'pbmp-canvas',
-      'PBMP canvas',
-      'stdio',
-      process.execPath,
-      JSON.stringify([builtinScript]),
-      null,
-      '{}',
-    ],
+    ['gpt-researcher', 'GPT Researcher', 'http', null, '[]', researcherUrl, '{}'],
   )
 }
 

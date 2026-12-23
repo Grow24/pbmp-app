@@ -74,6 +74,8 @@ import {
 } from './whatsapp-payment.js'
 import { readWhatsAppToolCall, runWhatsAppToolCall } from './whatsapp-tool.js'
 import { readWhatsAppBacalhau, runWhatsAppBacalhau } from './whatsapp-bacalhau.js'
+import { askAgent, inspectAgent } from './agent-client.js'
+import { readChatConfig, readMediaConfig } from './ai-config.js'
 import {
   clearWhatsAppWait,
   loadWhatsAppWait,
@@ -161,6 +163,9 @@ function detectProvider(config) {
   }
   if (base.includes('openrouter')) {
     return { id: 'openrouter', label: 'OpenRouter' }
+  }
+  if (config.gateway === 'litellm' || base.includes('litellm') || /:4000(\/|$)/.test(base)) {
+    return { id: 'litellm', label: 'LiteLLM gateway' }
   }
   if (/ollama|11434/.test(base) || /localhost|127\.0\.0\.1/.test(base)) {
     return { id: 'ollama', label: 'Local model (Ollama / compatible)' }
@@ -258,20 +263,11 @@ function buildInfoPath({
 }
 
 function aiConfig() {
-  const stored = runtimeOverrides()
-  const base = (envFirst('AI_BASE_URL', 'OPENAI_BASE_URL', 'LIBRECHAT_BASE_URL') || stored.base || 'https://api.openai.com/v1').replace(/\/$/, '')
-  const key = envFirst('AI_API_KEY', 'OPENAI_API_KEY', 'LIBRECHAT_API_KEY') || stored.key
-  const model = envFirst('AI_MODEL', 'OPENAI_MODEL') || stored.model || 'gpt-4o-mini'
-  return {
-    base,
-    key,
-    model,
-    configured: Boolean(key),
-    ttsModel: envFirst('AI_TTS_MODEL') || 'tts-1',
-    ttsVoice: envFirst('AI_TTS_VOICE') || 'alloy',
-    transcribeModel: envFirst('AI_TRANSCRIBE_MODEL') || 'whisper-1',
-    imageModel: envFirst('AI_IMAGE_MODEL') || 'gpt-image-2.6-flare',
-  }
+  return readChatConfig(process.env, runtimeOverrides())
+}
+
+function mediaConfig() {
+  return readMediaConfig(process.env, runtimeOverrides())
 }
 
 function mapProject(row) {
@@ -1563,7 +1559,7 @@ export function registerAiRoutes(app) {
   })
 
   app.post('/api/ai/tts', async (req, res) => {
-    const config = aiConfig()
+    const config = mediaConfig()
     if (!config.configured) {
       return res.status(400).json({ error: 'Cloud TTS needs AI_API_KEY.' })
     }
@@ -1603,18 +1599,20 @@ export function registerAiRoutes(app) {
     }
   })
 
-  app.get('/api/ai/status', (_req, res) => {
+  app.get('/api/ai/status', async (_req, res) => {
     const config = aiConfig()
     res.json({
       configured: config.configured,
       model: config.model,
       provider: config.configured ? config.base : 'local-canvas',
+      gateway: config.gateway,
+      agent: await inspectAgent(),
     })
   })
 
   app.get('/api/ai/usage', async (_req, res) => {
     try {
-      res.json(await buildUsageSnapshot(pool, process.env, aiConfig().key))
+      res.json(await buildUsageSnapshot(pool, process.env, mediaConfig().key))
     } catch (error) {
       res.status(500).json({ error: error.message || 'Usage could not be read' })
     }
@@ -1951,7 +1949,7 @@ export function registerAiRoutes(app) {
   }
 
   async function generateCommonChatImage(prompt) {
-    const config = aiConfig()
+    const config = mediaConfig()
     if (!config.configured || !prompt) return { ok: false, bytes: null, mime: '', error: 'image_not_configured' }
     const retired = new Set(['gpt-image-1', 'dall-e-2', 'dall-e-3'])
     const preferred = retired.has(config.imageModel) ? '' : config.imageModel
@@ -1989,40 +1987,11 @@ export function registerAiRoutes(app) {
     return { ok: false, bytes: null, mime: '', error: lastError }
   }
 
-  async function askAgent(message, threadId, userId) {
-    const token = String(process.env.PBMP_AGENT_TOKEN || '').trim()
-    const base = String(process.env.PBMP_AGENT_URL || 'http://127.0.0.1:8091').replace(/\/$/, '')
-    if (!token) return { status: 503, body: { handled: false, error: 'PBMP_AGENT_TOKEN is not set' } }
-    const channelUser = String(userId || process.env.PBMP_CHANNEL_USER_ID || 'desktop').trim()
-    try {
-      const upstream = await fetch(`${base}/intentions`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          message,
-          user_id: channelUser,
-          society_id: String(process.env.PBMP_CHANNEL_SOCIETY_ID || 'local').trim(),
-          thread_id: threadId || channelUser,
-        }),
-      })
-      const body = await upstream.json().catch(() => ({}))
-      if (!upstream.ok) {
-        return { status: upstream.status, body: { handled: false, error: body.detail || body.error || 'Agent request failed' } }
-      }
-      return { status: 200, body }
-    } catch {
-      return { status: 503, body: { handled: false, error: 'PBMP agent service is not running' } }
-    }
-  }
-
   app.post('/api/ai/intentions', async (req, res) => {
     const message = String(req.body?.message || '').trim()
     if (!message) return res.status(400).json({ error: 'Message is required' })
     const asked = await askAgent(message, req.body?.conversationId)
-    if (asked.status !== 200) return res.status(asked.status).json(asked.body)
+    if (asked.status !== 200) return res.json({ handled: false, error: asked.body?.error || 'PBMP agent service is not available' })
     const body = asked.body
     const handled = body.intention === 'list_projects' || body.intention === 'get_project' || Boolean(body.tool)
     if (!handled) return res.json({ handled: false })
@@ -2575,7 +2544,7 @@ export function registerAiRoutes(app) {
   async function sendVoiceCopy(to, sender, text) {
     const chars = String(text || '').length
     try {
-      const spoken = await synthesizeVoice(text, aiConfig())
+      const spoken = await synthesizeVoice(text, mediaConfig())
       const clips = spoken.ok ? [spoken.bytes] : (Array.isArray(spoken.clips) ? spoken.clips : [])
       if (!clips.length) {
         const error = { code: null, type: 'speech', message: spoken.error || 'tts_failed' }
@@ -2613,7 +2582,7 @@ export function registerAiRoutes(app) {
     if (item.text && item.kind === 'video') {
       return { question: item.text, note: '', voiceIn: false }
     }
-    if (!aiConfig().configured) {
+    if (!mediaConfig().configured) {
       return {
         question: '',
         note: item.kind === 'video'
@@ -2632,7 +2601,7 @@ export function registerAiRoutes(app) {
         voiceIn: item.kind === 'audio',
       }
     }
-    const heard = await transcribeAudio(downloaded.bytes, downloaded.mime || item.media.mime, aiConfig())
+    const heard = await transcribeAudio(downloaded.bytes, downloaded.mime || item.media.mime, mediaConfig())
     if (!heard.ok) {
       return {
         question: '',
@@ -2841,7 +2810,7 @@ export function registerAiRoutes(app) {
           } catch (error) {
             console.error('WhatsApp inbox could not store the heard transcript', error?.message || error)
           }
-          if (heardSend.ok && aiConfig().configured) {
+          if (heardSend.ok && mediaConfig().configured) {
             let heardVoice = await sendVoiceCopy(item.from, sender, heard.question)
             if (!heardVoice.ok) heardVoice = await sendVoiceCopy(item.from, sender, heard.question)
             transcriptVoiceSent = Boolean(heardVoice.ok)
@@ -3156,7 +3125,7 @@ export function registerAiRoutes(app) {
         const textResult = await sendWhatsAppText(item.from, response)
         sent = Boolean(textResult.ok)
         sendError = textResult.error || null
-        if (aiConfig().configured) {
+        if (mediaConfig().configured) {
           const voiceResult = await sendVoiceCopy(item.from, sender, script)
           sent = sent && Boolean(voiceResult.ok)
           sendError = sendError || voiceResult.error || null
@@ -3371,7 +3340,7 @@ export function registerAiRoutes(app) {
       if (!chosen && wantsUsageReport(question)) {
         let response = 'Token usage could not be read just now.'
         try {
-          response = formatUsageReply(await buildUsageSnapshot(pool, process.env, aiConfig().key))
+          response = formatUsageReply(await buildUsageSnapshot(pool, process.env, mediaConfig().key))
         } catch (error) {
           console.error('OpenAI usage could not be read', error?.message || error)
         }
@@ -3445,7 +3414,7 @@ export function registerAiRoutes(app) {
         let sent = Boolean(packetSend.ok)
         let sendError = packetSend.error || null
         const textOnly = packet.length > 0 && packet.every((part) => part.type === 'text')
-        if (response && textOnly && voiceIn && !transcriptVoiceSent && aiConfig().configured) {
+        if (response && textOnly && voiceIn && !transcriptVoiceSent && mediaConfig().configured) {
           const voiceResult = await sendVoiceCopy(item.from, sender, response)
           sent = sent && Boolean(voiceResult.ok)
           sendError = sendError || voiceResult.error || null
@@ -3608,7 +3577,7 @@ export function registerAiRoutes(app) {
           const sendResult = await sendWhatsAppText(item.from, response)
           sent = Boolean(sendResult.ok)
           sendError = sendResult.error || null
-          if (voiceIn && !transcriptVoiceSent && aiConfig().configured) {
+          if (voiceIn && !transcriptVoiceSent && mediaConfig().configured) {
             const voiceResult = await sendVoiceCopy(item.from, sender, response)
             sent = sent && Boolean(voiceResult.ok)
             sendError = sendError || voiceResult.error || null
@@ -3763,7 +3732,7 @@ export function registerAiRoutes(app) {
       const sendResult = response ? await sendWhatsAppText(item.from, response) : { ok: false, error: null }
       let sent = Boolean(sendResult.ok)
       let sendError = sendResult.error || null
-      if (response && voiceIn && !transcriptVoiceSent && aiConfig().configured) {
+      if (response && voiceIn && !transcriptVoiceSent && mediaConfig().configured) {
         const voiceResult = await sendVoiceCopy(item.from, sender, response)
         sent = sent && Boolean(voiceResult.ok)
         sendError = sendError || voiceResult.error || null
@@ -4163,7 +4132,9 @@ export function registerAiRoutes(app) {
           messages[0].content += [
             '',
             'MCP tools are connected. Use a project id from list_projects. If a tool says the id was not found, stop and say so.',
-            'get_sales is for actuals. Forecasts use get_sales_forecast.',
+            'get_sales is for actuals. It also returns the stored target, variance, shortfall, and achievement percent. Forecasts use get_sales_forecast.',
+            'For a policy or product-manual question, call search_knowledge. Do not invent a policy that is not in that result.',
+            'compare_sales_execution runs the approved sales-versus-target workload. run_execution still adds numbers.',
             'Write tools save a row only when confirmed is true. Ask the user first, then call again with confirmed true.',
             ...catalogLines,
           ].join('\n')

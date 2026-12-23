@@ -6,17 +6,24 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { readTaskOutput } from './execution-bacalhau.js'
+import { readCompareOutput, readTaskOutput } from './execution-bacalhau.js'
 
 const exec = promisify(execFile)
 const WORKER_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), 'bacalhau', 'main.wasm')
+const COMPARE_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), 'bacalhau', 'compare.wasm')
 
 let compiled = null
+let compareCompiled = null
 let gpuCache = null
 
 async function workerModule() {
   if (!compiled) compiled = await WebAssembly.compile(fs.readFileSync(WORKER_PATH))
   return compiled
+}
+
+async function compareModule() {
+  if (!compareCompiled) compareCompiled = await WebAssembly.compile(fs.readFileSync(COMPARE_PATH))
+  return compareCompiled
 }
 
 export async function localGpu() {
@@ -33,7 +40,7 @@ export async function localGpu() {
 
 export async function inspectLocal(env = process.env) {
   return {
-    available: fs.existsSync(WORKER_PATH),
+    available: fs.existsSync(WORKER_PATH) && fs.existsSync(COMPARE_PATH),
     id: 'local',
     location: String(env.PBMP_EXECUTION_LOCATION || 'pbmp-server'),
     provider: String(env.PBMP_EXECUTION_PROVIDER || 'private'),
@@ -77,11 +84,24 @@ function runWorker(module, env) {
         view().setUint32(writtenPtr, written, true)
         return 0
       },
+      clock_time_get(_id, _precision, timePtr) {
+        view().setBigUint64(timePtr, BigInt(Date.now()) * 1000000n, true)
+        return 0
+      },
+      proc_exit(code) {
+        const error = new Error(`wasm exit ${code}`)
+        error.wasiExit = code
+        throw error
+      },
     },
   }
   const instance = new WebAssembly.Instance(module, imports)
   memory = instance.exports.memory
-  instance.exports._start()
+  try {
+    instance.exports._start()
+  } catch (error) {
+    if (error?.wasiExit !== 0) throw error
+  }
   return Buffer.concat(chunks).toString('utf8')
 }
 
@@ -106,6 +126,40 @@ export async function runLocalSum({ numbers }, env = process.env) {
         gpu: local.gpu,
         state: output.sum == null ? 'Failed' : 'Completed',
         sum: output.sum,
+        attempts: 1,
+        durationMs: Date.now() - started,
+        networkBytes: 0,
+      },
+    ],
+  }
+}
+
+export async function runLocalCompare({ revenues, targets }, env = process.env) {
+  const started = Date.now()
+  const local = await inspectLocal(env)
+  const module = await compareModule()
+  const stdout = runWorker(module, {
+    PBMP_SHARD: '1/1',
+    PBMP_REVENUE: revenues.join(','),
+    PBMP_TARGET: targets.join(','),
+  })
+  const output = readCompareOutput(stdout)
+  return {
+    tasks: [
+      {
+        shard: 1,
+        revenues,
+        targets,
+        jobId: '',
+        nodeId: 'local',
+        location: local.location,
+        provider: local.provider,
+        gpu: local.gpu,
+        state: output.revenue == null ? 'Failed' : 'Completed',
+        revenue: output.revenue,
+        target: output.target,
+        variance: output.variance,
+        shortfall: output.shortfall,
         attempts: 1,
         durationMs: Date.now() - started,
         networkBytes: 0,

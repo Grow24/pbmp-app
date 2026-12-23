@@ -12,6 +12,7 @@ import { useRef } from 'react'
 import { WorkbenchProvider, useWorkbench } from './context/WorkbenchContext'
 import { usePointerDelta } from './hooks/usePointerDelta'
 import { DesktopMachineButton } from './components/desktop/DesktopMachineButton'
+import { WorkbenchGate } from './components/layout/WorkbenchGate'
 import { isPbmpDesktop } from './lib/desktop'
 
 function Shell() {
@@ -97,17 +98,21 @@ export default function App() {
   if (window.location.pathname.startsWith('/artifact/')) {
     const id = window.location.pathname.split('/').filter(Boolean)[1] || ''
     return (
-      <WorkbenchProvider>
-        <ArtifactWindow id={id} />
-      </WorkbenchProvider>
+      <WorkbenchGate>
+        <WorkbenchProvider>
+          <ArtifactWindow id={id} />
+        </WorkbenchProvider>
+      </WorkbenchGate>
     )
   }
 
   return (
-    <WorkbenchProvider>
-      <AiProvider>
-        <Shell />
-      </AiProvider>
-    </WorkbenchProvider>
+    <WorkbenchGate>
+      <WorkbenchProvider>
+        <AiProvider>
+          <Shell />
+        </AiProvider>
+      </WorkbenchProvider>
+    </WorkbenchGate>
   )
 }

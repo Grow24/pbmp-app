@@ -184,8 +184,8 @@ async def intentions(
         agent_id=state.get("agent_id"),
         intention=state.get("intention"),
         authorized=bool(state.get("authorized")),
-        tool=state.get("tool"),
-        result=state.get("tool_result"),
+        tool=state.get("tool") or None,
+        result=state.get("tool_result") or None,
         response=state.get("response") or "",
     )
 

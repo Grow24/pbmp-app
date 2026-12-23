@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
 
 const WORKER_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), 'bacalhau', 'main.wasm')
+const COMPARE_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), 'bacalhau', 'compare.wasm')
 const TASK_COUNT = 3
 const LOCAL_PORT = 1234
 
@@ -54,12 +55,21 @@ function tarEntry(name, data) {
 }
 
 let workerArchive = ''
+let compareArchive = ''
 export function bacalhauWorkerInput() {
   if (workerArchive) return workerArchive
   const wasm = fs.readFileSync(WORKER_PATH)
   const tar = Buffer.concat([tarEntry('main.wasm', wasm), Buffer.alloc(1024)])
   workerArchive = `data:application/gzip;base64,${gzipSync(tar).toString('base64')}`
   return workerArchive
+}
+
+export function bacalhauCompareInput() {
+  if (compareArchive) return compareArchive
+  const wasm = fs.readFileSync(COMPARE_PATH)
+  const tar = Buffer.concat([tarEntry('compare.wasm', wasm), Buffer.alloc(1024)])
+  compareArchive = `data:application/gzip;base64,${gzipSync(tar).toString('base64')}`
+  return compareArchive
 }
 
 export function bacalhauJobSpec({ runId, shard, total, numbers, nodeId = '', gpu = false }) {
@@ -285,6 +295,58 @@ export function readTaskOutput(stdout) {
   }
 }
 
+export function readCompareOutput(stdout) {
+  const text = String(stdout || '')
+  const revenue = text.match(/^Revenue:\s*(-?\d+)/m)
+  const target = text.match(/^Target:\s*(-?\d+)/m)
+  const variance = text.match(/^Variance:\s*(-?\d+)/m)
+  const shortfall = text.match(/^Shortfall:\s*(-?\d+)/m)
+  return {
+    revenue: revenue ? Number(revenue[1]) : null,
+    target: target ? Number(target[1]) : null,
+    variance: variance ? Number(variance[1]) : null,
+    shortfall: shortfall ? Number(shortfall[1]) : null,
+    bytes: Buffer.byteLength(text),
+  }
+}
+
+export function bacalhauCompareSpec({ runId, shard, total, revenues, targets, nodeId = '', gpu = false }) {
+  return {
+    Job: {
+      Name: `pbmp-compare-${runId}-${shard}`,
+      Namespace: 'default',
+      Type: 'batch',
+      Count: 1,
+      Labels: { pbmp: 'compare', run: runId, shard: String(shard) },
+      ...(nodeId ? { Constraints: [{ Key: 'name', Operator: '=', Values: [nodeId] }] } : {}),
+      Tasks: [
+        {
+          Name: 'main',
+          Engine: {
+            Type: 'wasm',
+            Params: { EntryModule: 'compare.wasm', Entrypoint: '_start', Parameters: [] },
+          },
+          Env: {
+            PBMP_SHARD: `${shard}/${total}`,
+            PBMP_REVENUE: revenues.join(','),
+            PBMP_TARGET: targets.join(','),
+          },
+          InputSources: [
+            {
+              Alias: '',
+              Source: { Type: 'inline', Params: { URL: bacalhauCompareInput() } },
+              Target: 'compare.wasm',
+            },
+          ],
+          Publisher: { Type: '' },
+          Resources: { CPU: '0.1', Memory: '64mb', ...(gpu ? { GPU: '1' } : {}) },
+          Timeouts: { ExecutionTimeout: 30 },
+        },
+      ],
+    },
+  }
+}
+
 async function waitForJob(cluster, jobId) {
   for (let i = 0; i < 40; i += 1) {
     const body = await api(cluster.base, `/api/v1/orchestrator/jobs/${encodeURIComponent(jobId)}`, { apiKey: cluster.apiKey })
@@ -309,6 +371,42 @@ async function submitShard(cluster, request) {
   const jobId = String(created?.JobID || '')
   if (!jobId) throw new Error('Bacalhau did not return a job id.')
   return jobId
+}
+
+async function waitForCompareJob(cluster, jobId) {
+  for (let i = 0; i < 40; i += 1) {
+    const body = await api(cluster.base, `/api/v1/orchestrator/jobs/${encodeURIComponent(jobId)}`, { apiKey: cluster.apiKey })
+    const state = String(body?.Job?.State?.StateType || body?.State?.StateType || '')
+    if (['Completed', 'Failed', 'Stopped'].includes(state)) {
+      const executions = await api(cluster.base, `/api/v1/orchestrator/jobs/${encodeURIComponent(jobId)}/executions`, { apiKey: cluster.apiKey })
+      const execution = (executions?.Items || [])[0] || {}
+      return {
+        state,
+        nodeId: String(execution.NodeID || ''),
+        output: readCompareOutput(execution?.RunOutput?.Stdout),
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500))
+  }
+  return { state: 'Timed out', nodeId: '', output: { revenue: null, target: null, variance: null, shortfall: null } }
+}
+
+async function submitCompareShard(cluster, request) {
+  const spec = bacalhauCompareSpec(request)
+  const created = await api(cluster.base, '/api/v1/orchestrator/jobs', { method: 'PUT', body: spec, apiKey: cluster.apiKey })
+  const jobId = String(created?.JobID || '')
+  if (!jobId) throw new Error('Bacalhau did not return a job id.')
+  return jobId
+}
+
+export function splitPairs(revenues, targets, tasks = TASK_COUNT) {
+  const count = Math.max(1, Math.min(tasks, revenues.length || 1))
+  const shards = Array.from({ length: count }, () => ({ revenues: [], targets: [] }))
+  revenues.forEach((value, index) => {
+    shards[index % count].revenues.push(value)
+    shards[index % count].targets.push(targets[index])
+  })
+  return shards
 }
 
 export async function inspectBacalhau(env = process.env) {
@@ -373,6 +471,65 @@ export async function runBacalhauSum({ numbers, nodes, gpu = false }, env = proc
       attempts,
       durationMs: Date.now() - started,
       networkBytes: archiveBytes + Buffer.byteLength(shardNumbers.join(',')) + (result?.output?.bytes || 0),
+    }
+  }))
+  return { runId, tasks: finished }
+}
+
+export async function runBacalhauCompare({ revenues, targets, nodes, gpu = false }, env = process.env) {
+  const cluster = await ensureCluster(env)
+  const eligible = nodes || await listNodes(cluster.base, cluster.apiKey)
+  if (!eligible.length) throw new Error('No eligible Bacalhau compute node is available.')
+  const shards = splitPairs(revenues, targets)
+  const runId = randomBytes(4).toString('hex')
+  const archiveBytes = Buffer.byteLength(bacalhauCompareInput())
+  const finished = await Promise.all(shards.map(async (shard, index) => {
+    const started = Date.now()
+    const first = eligible[index % eligible.length]
+    let node = first
+    let jobId = ''
+    let result = null
+    let attempts = 0
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      attempts += 1
+      try {
+        jobId = await submitCompareShard(cluster, {
+          runId: attempt ? `${runId}r` : runId,
+          shard: index + 1,
+          total: shards.length,
+          revenues: shard.revenues,
+          targets: shard.targets,
+          nodeId: node.id,
+          gpu,
+        })
+        result = await waitForCompareJob(cluster, jobId)
+      } catch (error) {
+        result = { state: 'Failed', nodeId: node.id, output: { revenue: null, target: null, variance: null, shortfall: null, bytes: 0 }, error: error?.message || String(error) }
+      }
+      if (result.state === 'Completed' && result.output.revenue != null) break
+      await new Promise((resolve) => setTimeout(resolve, 700))
+      if (attempt === 0) continue
+      const alternative = eligible.find((item) => item.id !== node.id)
+      if (!alternative) break
+      node = alternative
+    }
+    return {
+      shard: index + 1,
+      revenues: shard.revenues,
+      targets: shard.targets,
+      jobId,
+      nodeId: result?.nodeId || node.id,
+      location: node.location,
+      provider: node.provider,
+      gpu: node.gpu,
+      state: result?.state || 'Failed',
+      revenue: result?.output?.revenue ?? null,
+      target: result?.output?.target ?? null,
+      variance: result?.output?.variance ?? null,
+      shortfall: result?.output?.shortfall ?? null,
+      attempts,
+      durationMs: Date.now() - started,
+      networkBytes: archiveBytes + Buffer.byteLength(`${shard.revenues.join(',')}|${shard.targets.join(',')}`) + (result?.output?.bytes || 0),
     }
   }))
   return { runId, tasks: finished }

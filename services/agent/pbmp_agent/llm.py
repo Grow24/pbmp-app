@@ -29,9 +29,10 @@ INTENTION_DETAILS = (
     ("retrieve_dues", "Read stored dues.", "unit_id"),
     ("calculate_penalty", "Read the stored penalty.", "unit_id"),
     ("retrieve_payments", "Read stored payments.", "unit_id"),
-    ("retrieve_sales", "Read stored sales actuals.", "product_id, geography, start_date, end_date"),
+    ("retrieve_sales", "Read stored sales actuals and the stored target comparison.", "product_id, geography, start_date, end_date"),
     ("retrieve_sales_forecast", "Read a stored sales forecast.", "product_id, geography, start_date, end_date"),
     ("retrieve_governance_rule", "Read a stored governance rule, including quorum.", "topic"),
+    ("retrieve_knowledge", "Search stored policies and product manuals.", "topic"),
 )
 
 DETAIL_FIELDS = (
@@ -50,18 +51,17 @@ DETAIL_FIELDS = (
 )
 
 INTERPRET_INSTRUCTIONS = """The user message has been padded with every possible PBMP intention and the details of each.
-Return one JSON object with selected and intentions.
-intentions must contain every intention from the padded list, even when the user asked one thing.
-Each item must include intention, matches, reason, and details.
-matches is true only for the intention the user asked. If none match, selected is "unsupported" and every matches is false.
-details must copy project_id, product_id, geography, start_date, end_date, title, ticket_id, unit_id, rule_id, topic, limit, and offset only from the user's words. Leave a field null when the user did not say it.
+Choose exactly one intention from that padded list.
+Return one JSON object with intention and the detail fields.
+intention must be one name from the padded list, or "unsupported" when none match.
+Copy project_id, product_id, geography, start_date, end_date, title, ticket_id, unit_id, rule_id, topic, limit, and offset only from the user's words. Leave a field null when the user did not say it.
 Do not invent a project id, product id, geography, date, ticket id, unit id, rule id, or amount.
 Do not return a society id. Do not return budget, actual cost, revenue, payment amount, or any other stored figure.
-Return JSON only."""
+Do not return the full intention list. Return JSON only."""
 
 FORMULATE_INSTRUCTIONS = """Write a short answer using only the PBMP tool result in the user message.
-Include every revenue, amount, penalty, budget, actual cost, currency, and date that is in that result. Do not leave a stored figure out.
-Do not add amounts, dates, project ids, or statuses that are not in that result.
+Include every revenue, amount, penalty, budget, actual cost, currency, date, title, and stored policy or manual body that is in that result. Do not leave a stored figure or stored policy text out.
+Do not add amounts, dates, project ids, statuses, or policy text that are not in that result.
 If the result says the record was not found, say that.
 If the result says it is stored, say that. Do not call it a live ledger, a filed statute, or a live resolution."""
 
@@ -70,14 +70,34 @@ def llm_mode() -> str:
     return os.environ.get("PBMP_LLM_MODE", "litellm").strip().lower()
 
 
-def _chat(alias: str, instructions: str, message: str) -> str:
+def _llm_timeout_s() -> float:
+    raw = os.environ.get("PBMP_LLM_TIMEOUT_S", "20").strip()
+    try:
+        value = float(raw)
+    except ValueError:
+        return 20.0
+    if value < 3:
+        return 20.0
+    return min(value, 60.0)
+
+
+def _chat(alias: str, instructions: str, message: str, max_tokens: int | None = None) -> str:
     base_url = os.environ.get("LITELLM_BASE_URL", "").strip()
     api_key = os.environ.get("LITELLM_MASTER_KEY", "").strip()
     if not base_url or not api_key:
         raise RuntimeError("LiteLLM is not configured. Set LITELLM_BASE_URL and LITELLM_MASTER_KEY.")
     from langchain_openai import ChatOpenAI
 
-    model = ChatOpenAI(model=alias, base_url=base_url, api_key=api_key, temperature=0)
+    kwargs = {
+        "model": alias,
+        "base_url": base_url,
+        "api_key": api_key,
+        "temperature": 0,
+        "timeout": _llm_timeout_s(),
+    }
+    if max_tokens is not None:
+        kwargs["max_tokens"] = max_tokens
+    model = ChatOpenAI(**kwargs)
     reply = model.invoke([
         {"role": "system", "content": instructions},
         {"role": "user", "content": message},
@@ -107,9 +127,23 @@ def padded_intention_message(message: str) -> str:
         f"{str(message or '').strip()}\n\n"
         "Possible intentions and details:\n"
         f"{intention_catalog_text()}\n\n"
-        "Return JSON with selected and intentions. "
-        "Include every intention above, with its details, even if the user asked one thing."
+        "Return JSON with intention and the detail fields. "
+        "Choose one intention from the list above. Do not repeat the full list."
     )
+
+
+def proposal_from_selection(payload: dict) -> IntentionProposal:
+    selected = str(payload.get("intention") or payload.get("selected") or "").strip()
+    if not selected or selected == "unsupported":
+        return IntentionProposal(intention="unsupported")
+    if selected not in ALLOWED_INTENTIONS:
+        raise ValueError("The selected intention is not one PBMP can run.")
+    details = payload.get("details")
+    if not isinstance(details, dict):
+        details = payload.get("detail")
+    source = details if isinstance(details, dict) else payload
+    values = {field: source.get(field) for field in DETAIL_FIELDS}
+    return IntentionProposal.model_validate({"intention": selected, **values})
 
 
 def proposal_from_catalog(payload: dict) -> IntentionProposal:
@@ -151,8 +185,34 @@ def interpret(message: str, mode: str | None = None) -> IntentionProposal:
     selected = mode or llm_mode()
     if selected == "deterministic":
         return _interpret_for_tests(message)
-    raw = _chat("pbmp-intention", INTERPRET_INSTRUCTIONS, padded_intention_message(message))
-    return proposal_from_catalog(_json_object(raw))
+    raw = _chat(
+        "pbmp-intention",
+        INTERPRET_INSTRUCTIONS,
+        padded_intention_message(message),
+        max_tokens=300,
+    )
+    payload = _json_object(raw)
+    if isinstance(payload.get("intentions"), list):
+        proposal = proposal_from_catalog(payload)
+    else:
+        proposal = proposal_from_selection(payload)
+    return complete_proposal_details(proposal, message)
+
+
+def complete_proposal_details(proposal: IntentionProposal, message: str) -> IntentionProposal:
+    """Copy details the user already typed when the model left them blank. Never invents a value."""
+    hinted = _interpret_for_tests(message)
+    updates = {}
+    for field in DETAIL_FIELDS:
+        current = getattr(proposal, field)
+        hinted_value = getattr(hinted, field)
+        if current in (None, "") and hinted_value not in (None, ""):
+            updates[field] = hinted_value
+    if proposal.intention == "retrieve_knowledge" and not (proposal.topic or updates.get("topic")):
+        updates["topic"] = str(message or "").strip()[:180]
+    if not updates:
+        return proposal
+    return proposal.model_copy(update=updates)
 
 
 def formulate(intention: str, tool_result: str, mode: str | None = None) -> str:
@@ -165,10 +225,10 @@ def formulate(intention: str, tool_result: str, mode: str | None = None) -> str:
             FORMULATE_INSTRUCTIONS,
             f"Intention: {intention}\nPBMP tool result:\n{tool_result}",
         ).strip()
-    return keep_stored_figures(reply, tool_result)
+    return keep_stored_text(keep_stored_figures(reply, tool_result), tool_result)
 
 
-_FIGURE_KEYS = ("revenue", "gross_margin", "amount", "penalty", "actual_cost", "budget")
+_FIGURE_KEYS = ("revenue", "target", "variance", "shortfall", "achievement_pct", "gross_margin", "amount", "penalty", "actual_cost", "budget")
 
 
 def keep_stored_figures(reply: str, tool_result: str) -> str:
@@ -202,6 +262,39 @@ def keep_stored_figures(reply: str, tool_result: str) -> str:
     return reply.rstrip() + " Stored figures: " + "; ".join(missing) + "."
 
 
+_TEXT_KEYS = ("title", "body", "note", "summary")
+
+
+def keep_stored_text(reply: str, tool_result: str) -> str:
+    """Add stored policy or record text when the phrased answer left it out."""
+    try:
+        data = json.loads(tool_result)
+    except json.JSONDecodeError:
+        return reply
+    missing: list[str] = []
+
+    def walk(node) -> None:
+        if isinstance(node, dict):
+            for key in _TEXT_KEYS:
+                value = node.get(key)
+                if not isinstance(value, str):
+                    continue
+                text = value.strip()
+                if len(text) < 12 or text in reply:
+                    continue
+                missing.append(text)
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    walk(data)
+    if not missing:
+        return reply
+    return reply.rstrip() + " Stored text: " + " ".join(missing)
+
+
 def _figure_text(value: int | float) -> str:
     if isinstance(value, float) and value.is_integer():
         return str(int(value))
@@ -219,7 +312,9 @@ def _interpret_for_tests(message: str) -> IntentionProposal:
     text = message.strip().lower()
     if "list" in text and "project" in text:
         return IntentionProposal(intention="list_projects")
-    if "sales" in text:
+    if any(word in text for word in ("policy", "manual", "knowledge")):
+        return IntentionProposal(intention="retrieve_knowledge", topic=message.strip()[:180])
+    if "sales" in text or "target" in text or "shortfall" in text:
         return _sales_proposal(text)
     match = re.search(r"\bproject\s+([a-z0-9][a-z0-9_-]*)", text)
     project_id = match.group(1) if match else None

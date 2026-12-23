@@ -26,6 +26,7 @@ ALLOWED_ARGUMENTS = {
     "get_payments": {"society_id", "unit_id"},
     "calculate_penalty": {"society_id", "unit_id"},
     "get_governance_rule": {"society_id", "topic"},
+    "search_knowledge": {"query", "limit"},
 }
 
 

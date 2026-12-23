@@ -13,6 +13,7 @@ import { ensureBusinessRecords } from './mcp-records.js'
 import { registerPublicPages } from './public-pages.js'
 import { registerWhatsAppPaymentRoutes } from './whatsapp-payment.js'
 import { registerExecutionRoutes } from './execution-manager.js'
+import { registerWorkbenchAuth } from './workbench-auth.js'
 import { ffmpegReady } from './whatsapp-speech.js'
 
 dotenv.config()
@@ -30,6 +31,7 @@ app.use(express.json({
     }
   },
 }))
+registerWorkbenchAuth(app)
 
 const distDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist')
 

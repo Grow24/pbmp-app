@@ -1,7 +1,10 @@
+from pbmp_agent.intention import IntentionProposal
 from pbmp_agent.llm import (
     ALLOWED_INTENTIONS,
+    complete_proposal_details,
     padded_intention_message,
     proposal_from_catalog,
+    proposal_from_selection,
 )
 
 
@@ -23,6 +26,45 @@ def test_user_text_is_padded_with_every_intention():
     for name in ALLOWED_INTENTIONS:
         assert name in padded
     assert "Details:" in padded
+    assert "Do not repeat the full list." in padded
+
+
+def test_live_selection_keeps_only_the_asked_intention():
+    proposal = proposal_from_selection({
+        "intention": "retrieve_sales",
+        "product_id": "PBMP-CORE",
+        "geography": "IN",
+        "start_date": "2026-01-01",
+        "end_date": "2026-03-31",
+    })
+    assert proposal.intention == "retrieve_sales"
+    assert proposal.product_id == "PBMP-CORE"
+    assert proposal.geography == "IN"
+
+
+def test_singular_detail_object_is_accepted():
+    proposal = proposal_from_selection({
+        "intention": "retrieve_sales",
+        "detail": {
+            "product_id": "PBMP-CORE",
+            "geography": "IN",
+            "start_date": "2026-01-01",
+            "end_date": "2026-03-31",
+        },
+    })
+    assert proposal.product_id == "PBMP-CORE"
+    assert proposal.end_date == "2026-03-31"
+
+
+def test_blank_model_details_are_copied_from_the_user_message():
+    proposal = complete_proposal_details(
+        IntentionProposal(intention="retrieve_sales"),
+        "show the sales achieved for product PBMP-CORE geography IN from 2026-01-01 to 2026-03-31 compared with target",
+    )
+    assert proposal.product_id == "PBMP-CORE"
+    assert proposal.geography == "IN"
+    assert proposal.start_date == "2026-01-01"
+    assert proposal.end_date == "2026-03-31"
 
 
 def test_full_list_selects_the_asked_intention_and_keeps_its_details():

@@ -4,17 +4,18 @@ import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { inspectBacalhau, runBacalhauSum } from './execution-bacalhau.js'
-import { inspectLocal, runLocalSum } from './execution-local.js'
+import { inspectBacalhau, runBacalhauCompare, runBacalhauSum } from './execution-bacalhau.js'
+import { inspectLocal, runLocalCompare, runLocalSum } from './execution-local.js'
 
 const WORKER_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), 'bacalhau', 'main.wasm')
+const COMPARE_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), 'bacalhau', 'compare.wasm')
 const MAX_NUMBERS = 30
 const MAX_ACTIVE = 4
 const memoryJobs = []
 let active = 0
 
 export const EXECUTION_MODES = ['local-only', 'distributed-private', 'distributed-hybrid', 'auto']
-export const APPROVED_WORKLOADS = ['sum']
+export const APPROVED_WORKLOADS = ['sum', 'sales_compare']
 
 export const BACALHAU_CAPABILITIES = [
   ['F1', 'Job Definition & Submission', 'YAML/JSON, REST API, CLI'],
@@ -55,7 +56,7 @@ export function validateExecutionRequest(input = {}) {
   }
   const workload = String(body.workload || 'sum').trim().toLowerCase()
   if (!APPROVED_WORKLOADS.includes(workload)) {
-    return { ok: false, error: `The workload ${workload} is not approved. Approved workload: sum.` }
+    return { ok: false, error: `The workload ${workload} is not approved. Approved workloads: ${APPROVED_WORKLOADS.join(', ')}.` }
   }
   const mode = String(body.mode || 'auto').trim().toLowerCase()
   if (!EXECUTION_MODES.includes(mode)) {
@@ -65,6 +66,34 @@ export function validateExecutionRequest(input = {}) {
   if (!['local', 'any'].includes(dataLocation)) {
     return { ok: false, error: 'dataLocation must be local or any.' }
   }
+  const base = {
+    workload,
+    mode,
+    dataLocation,
+    requireGpu: Boolean(body.requireGpu),
+    allowCloud: mode === 'distributed-hybrid' && Boolean(body.allowCloud),
+    requester: String(body.requester || 'pbmp').slice(0, 80),
+    application: String(body.application || 'pbmp').slice(0, 40),
+  }
+  if (workload === 'sales_compare') {
+    const revenues = Array.isArray(body.revenues) ? body.revenues : []
+    const targets = Array.isArray(body.targets) ? body.targets : []
+    if (!revenues.length || revenues.length !== targets.length || revenues.length > MAX_NUMBERS) {
+      return { ok: false, error: `Send 1 to ${MAX_NUMBERS} revenue and target pairs.` }
+    }
+    if ([...revenues, ...targets].some((value) => !Number.isInteger(value) || Math.abs(value) > 999999999)) {
+      return { ok: false, error: 'Revenue and target values must be whole numbers.' }
+    }
+    return {
+      ok: true,
+      request: {
+        ...base,
+        revenues: revenues.map(Number),
+        targets: targets.map(Number),
+        numbers: revenues.map(Number),
+      },
+    }
+  }
   const numbers = Array.isArray(body.numbers) ? body.numbers : []
   if (!numbers.length || numbers.length > MAX_NUMBERS || numbers.some((value) => !Number.isInteger(value) || Math.abs(value) > 999999)) {
     return { ok: false, error: `Send 1 to ${MAX_NUMBERS} whole numbers.` }
@@ -72,14 +101,8 @@ export function validateExecutionRequest(input = {}) {
   return {
     ok: true,
     request: {
-      workload,
-      mode,
-      dataLocation,
-      requireGpu: Boolean(body.requireGpu),
-      allowCloud: mode === 'distributed-hybrid' && Boolean(body.allowCloud),
+      ...base,
       numbers: numbers.map(Number),
-      requester: String(body.requester || 'pbmp').slice(0, 80),
-      application: String(body.application || 'pbmp').slice(0, 40),
     },
   }
 }
@@ -141,9 +164,9 @@ async function inventoryFor(request, env) {
   }
 }
 
-function workerBytes() {
+function workerBytes(workload = 'sum') {
   try {
-    return fs.statSync(WORKER_PATH).size
+    return fs.statSync(workload === 'sales_compare' ? COMPARE_PATH : WORKER_PATH).size
   } catch {
     return 0
   }
@@ -155,17 +178,19 @@ export function meterExecution(record, env = process.env) {
   const coresPerTask = record.strategy === 'local' ? 1 : 0.1
   const cpuCoreSeconds = tasks.reduce((sum, task) => sum + coresPerTask * ((task.durationMs || 0) / 1000), 0)
   const gpuTasks = record.requireGpu ? tasks.filter((task) => task.gpu) : []
-  const inputBytes = Buffer.byteLength((record.numbers || []).join(','))
+  const inputBytes = record.workload === 'sales_compare'
+    ? Buffer.byteLength(`${(record.revenues || []).join(',')}|${(record.targets || []).join(',')}`)
+    : Buffer.byteLength((record.numbers || []).join(','))
   const rate = Number(env.PBMP_EXECUTION_CPU_HOUR_COST || 0)
   return {
     cpu: { allocatedCores: Number((coresPerTask * tasks.length).toFixed(2)), coreSeconds: Number(cpuCoreSeconds.toFixed(4)), durationMs },
     gpu: {
       allocated: gpuTasks.length > 0,
       type: gpuTasks[0]?.gpu?.name || null,
-      note: record.requireGpu ? 'Placed on a GPU-capable node. The approved sum workload itself runs on CPU.' : 'Not requested.',
+      note: record.requireGpu ? 'Placed on a GPU-capable node. The approved workload itself runs on CPU.' : 'Not requested.',
     },
     memory: { allocatedMb: (record.strategy === 'local' ? 16 : 64) * tasks.length },
-    storage: { bytes: workerBytes() + inputBytes },
+    storage: { bytes: workerBytes(record.workload) + inputBytes },
     network: { bytes: tasks.reduce((sum, task) => sum + (task.networkBytes || 0), 0) },
     ai: { tokens: 0 },
     cost: rate > 0 ? Number(((cpuCoreSeconds / 3600) * rate).toFixed(6)) : null,
@@ -267,10 +292,19 @@ export async function submitExecution(input, { pool = null, env = process.env } 
       await saveRecord(pool, rejected)
       return { ok: false, error: decision.error, job: rejected }
     }
-    const executed = decision.strategy === 'local'
-      ? await runLocalSum({ numbers: request.numbers }, env)
-      : await runBacalhauSum({ numbers: request.numbers, nodes: decision.nodes, gpu: request.requireGpu }, env)
-    const ok = executed.tasks.every((task) => task.state === 'Completed' && task.sum != null)
+    const executed = request.workload === 'sales_compare'
+      ? (decision.strategy === 'local'
+        ? await runLocalCompare({ revenues: request.revenues, targets: request.targets }, env)
+        : await runBacalhauCompare({ revenues: request.revenues, targets: request.targets, nodes: decision.nodes, gpu: request.requireGpu }, env))
+      : (decision.strategy === 'local'
+        ? await runLocalSum({ numbers: request.numbers }, env)
+        : await runBacalhauSum({ numbers: request.numbers, nodes: decision.nodes, gpu: request.requireGpu }, env))
+    const ok = request.workload === 'sales_compare'
+      ? executed.tasks.every((task) => task.state === 'Completed' && task.revenue != null)
+      : executed.tasks.every((task) => task.state === 'Completed' && task.sum != null)
+    const revenue = ok && request.workload === 'sales_compare' ? executed.tasks.reduce((sum, task) => sum + task.revenue, 0) : null
+    const target = ok && request.workload === 'sales_compare' ? executed.tasks.reduce((sum, task) => sum + task.target, 0) : null
+    const variance = revenue == null || target == null ? null : revenue - target
     const record = {
       id,
       requester: request.requester,
@@ -283,7 +317,17 @@ export async function submitExecution(input, { pool = null, env = process.env } 
       reason: decision.reason,
       status: ok ? 'completed' : 'failed',
       numbers: request.numbers,
-      result: ok ? { sum: executed.tasks.reduce((sum, task) => sum + task.sum, 0) } : null,
+      revenues: request.revenues,
+      targets: request.targets,
+      result: !ok ? null : request.workload === 'sales_compare'
+        ? {
+          revenue,
+          target,
+          variance,
+          shortfall: variance < 0 ? Math.abs(variance) : 0,
+          achievement_pct: target > 0 ? Math.round((revenue / target) * 1000) / 10 : null,
+        }
+        : { sum: executed.tasks.reduce((sum, task) => sum + task.sum, 0) },
       tasks: executed.tasks,
       durationMs: Date.now() - started,
       createdAt: new Date().toISOString(),
