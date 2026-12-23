@@ -57,6 +57,7 @@ intention must be one name from the padded list, or "unsupported" when none matc
 Copy project_id, product_id, geography, start_date, end_date, title, ticket_id, unit_id, rule_id, topic, limit, and offset only from the user's words. Leave a field null when the user did not say it.
 Do not invent a project id, product id, geography, date, ticket id, unit id, rule id, or amount.
 Do not return a society id. Do not return budget, actual cost, revenue, payment amount, or any other stored figure.
+If the user asks for web research, current news, or a cited internet report, return unsupported.
 Do not return the full intention list. Return JSON only."""
 
 FORMULATE_INSTRUCTIONS = """Write a short answer using only the PBMP tool result in the user message.
@@ -181,7 +182,25 @@ def proposal_from_catalog(payload: dict) -> IntentionProposal:
     return IntentionProposal.model_validate({"intention": selected, **values})
 
 
+def wants_web_research(message: str) -> bool:
+    text = str(message or "").strip().lower()
+    if any(hint in text for hint in (
+        "on the web",
+        "from the web",
+        "web search",
+        "search the web",
+        "latest news",
+        "current news",
+        "cited report",
+        "gpt researcher",
+    )):
+        return True
+    return "research" in text and not any(word in text for word in ("policy", "manual", "knowledge", "stored"))
+
+
 def interpret(message: str, mode: str | None = None) -> IntentionProposal:
+    if wants_web_research(message):
+        return IntentionProposal(intention="unsupported")
     selected = mode or llm_mode()
     if selected == "deterministic":
         return _interpret_for_tests(message)

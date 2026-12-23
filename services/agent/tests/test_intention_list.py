@@ -2,9 +2,11 @@ from pbmp_agent.intention import IntentionProposal
 from pbmp_agent.llm import (
     ALLOWED_INTENTIONS,
     complete_proposal_details,
+    interpret,
     padded_intention_message,
     proposal_from_catalog,
     proposal_from_selection,
+    wants_web_research,
 )
 
 
@@ -92,3 +94,12 @@ def test_no_match_stays_unsupported():
         row["matches"] = False
     proposal = proposal_from_catalog(payload)
     assert proposal.intention == "unsupported"
+
+
+def test_web_research_stays_off_the_stored_agent_path():
+    assert wants_web_research("Research the latest NVIDIA outlook on the web")
+    assert not wants_web_research("search the sales review policy")
+    proposal = interpret("Research the latest NVIDIA outlook on the web", mode="deterministic")
+    assert proposal.intention == "unsupported"
+    stored = interpret("search the sales review policy", mode="deterministic")
+    assert stored.intention == "retrieve_knowledge"

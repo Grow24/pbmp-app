@@ -34,6 +34,8 @@ wa-crm/
 # Python agent services
 .venv/
 .deps/
+services/gptr-mcp/.env
+services/gptr-mcp/logs/
 __pycache__/
 .pytest_cache/
 *.pyc

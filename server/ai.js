@@ -75,6 +75,10 @@ import {
 import { readWhatsAppToolCall, runWhatsAppToolCall } from './whatsapp-tool.js'
 import { readWhatsAppBacalhau, runWhatsAppBacalhau } from './whatsapp-bacalhau.js'
 import { askAgent, inspectAgent } from './agent-client.js'
+import { inspectResearcher, researchTopic, wantsWebResearch } from './research-client.js'
+import { inspectLocalModel } from './local-model.js'
+import { wantsStoredKnowledge } from './knowledge-rag.js'
+import { searchKnowledge } from './mcp-records.js'
 import { readChatConfig, readMediaConfig } from './ai-config.js'
 import {
   clearWhatsAppWait,
@@ -1607,6 +1611,8 @@ export function registerAiRoutes(app) {
       provider: config.configured ? config.base : 'local-canvas',
       gateway: config.gateway,
       agent: await inspectAgent(),
+      researcher: await inspectResearcher(),
+      localModel: await inspectLocalModel(),
     })
   })
 
@@ -4091,8 +4097,8 @@ export function registerAiRoutes(app) {
     const history = await listMessages(convoId)
     const assistantId = randomUUID()
 
-    req.setTimeout(120000)
-    res.setTimeout(120000)
+    req.setTimeout(180000)
+    res.setTimeout(180000)
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
     res.setHeader('Cache-Control', 'no-cache, no-transform')
     res.setHeader('Connection', 'keep-alive')
@@ -4124,6 +4130,35 @@ export function registerAiRoutes(app) {
           message: trimmed,
           imageData: image?.dataUrl,
         })
+        if (wantsWebResearch(trimmed)) {
+          writeEvent(res, { type: 'tool', name: 'research_topic', status: 'start', detail: 'Calling research_topic' })
+          const researched = await researchTopic(trimmed)
+          const report = researched.ok
+            ? String(researched.report || '')
+            : String(researched.error || 'GPT Researcher is not connected.')
+          mcpNotes.push(`research_topic returned ${report.length} characters.`)
+          writeEvent(res, { type: 'tool', name: 'research_topic', status: researched.ok ? 'done' : 'error', detail: report.slice(0, 240) })
+          messages[0].content += [
+            '',
+            'GPT Researcher already ran for this web question. Answer from this result.',
+            'If the result contains sources, cite them. Prefer the newest dated figures.',
+            'Do not say GPT Researcher is disconnected when this result contains a report.',
+            report.slice(0, 8000) || 'GPT Researcher returned no report.',
+          ].join('\n')
+        }
+        if (wantsStoredKnowledge(trimmed)) {
+          writeEvent(res, { type: 'tool', name: 'search_knowledge', status: 'start', detail: 'Calling search_knowledge' })
+          const found = await searchKnowledge(trimmed, 5)
+          const report = JSON.stringify(found)
+          mcpNotes.push(`search_knowledge returned ${report.length} characters.`)
+          writeEvent(res, { type: 'tool', name: 'search_knowledge', status: 'done', detail: report.slice(0, 240) })
+          messages[0].content += [
+            '',
+            'Stored PBMP knowledge search already ran for this question. Answer from this result.',
+            'Do not invent a policy or manual that is not in the result.',
+            report.slice(0, 8000),
+          ].join('\n')
+        }
         if (mcpSession.tools.length) {
           const catalogLines = (mcpSession.catalog || []).flatMap((item) => [
             item.resources.length ? `Resources on ${item.server}: ${item.resources.join(', ')}. Read one with the read_resource tool.` : '',
@@ -4134,6 +4169,7 @@ export function registerAiRoutes(app) {
             'MCP tools are connected. Use a project id from list_projects. If a tool says the id was not found, stop and say so.',
             'get_sales is for actuals. It also returns the stored target, variance, shortfall, and achievement percent. Forecasts use get_sales_forecast.',
             'For a policy or product-manual question, call search_knowledge. Do not invent a policy that is not in that result.',
+            'For a web research question, use the GPT Researcher result already attached to this turn. Call research_topic only when that result is missing. If GPT Researcher is not connected, say so. Do not invent web sources. Prefer the newest dated figures in that result.',
             'compare_sales_execution runs the approved sales-versus-target workload. run_execution still adds numbers.',
             'Write tools save a row only when confirmed is true. Ask the user first, then call again with confirmed true.',
             ...catalogLines,

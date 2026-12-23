@@ -1,4 +1,5 @@
 import { pool } from './db.js'
+import { searchKnowledgeRag } from './knowledge-rag.js'
 
 function dateText(value) {
   if (!value) return ''
@@ -813,6 +814,17 @@ export async function searchKnowledge(query, limit = 5) {
       [size],
     )
     return { query: '', source: 'stored', rows: rows.map(knowledgeJson) }
+  }
+  try {
+    const rag = await searchKnowledgeRag(text, size)
+    if (rag?.rows?.length) {
+      return {
+        ...rag,
+        rows: rag.rows.map((row) => ({ ...knowledgeJson(row), score: row.score })),
+      }
+    }
+  } catch {
+    // Keep the stored LIKE search when embeddings are unavailable.
   }
   const cleaned = text.replace(/[%_]/g, '')
   const like = `%${cleaned}%`

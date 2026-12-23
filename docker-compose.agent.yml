@@ -16,6 +16,11 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY}
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
       PBMP_REASONING_MODEL: ${PBMP_REASONING_MODEL:-openai/gpt-4o-mini}
+      PBMP_LOCAL_MODEL_URL: ${PBMP_LOCAL_MODEL_URL:-http://host.docker.internal:11434/v1}
+      PBMP_LOCAL_MODEL: ${PBMP_LOCAL_MODEL:-openai/llama3.2}
+      PBMP_LOCAL_MODEL_KEY: ${PBMP_LOCAL_MODEL_KEY:-ollama}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./services/agent/litellm_config.yaml:/app/config.yaml:ro
     ports:
@@ -102,6 +107,31 @@ services:
       retries: 12
       start_period: 15s
 
+  pbmp-gptr-mcp:
+    build:
+      context: .
+      dockerfile: services/gptr-mcp/Dockerfile
+    environment:
+      MCP_TRANSPORT: streamable-http
+      DOCKER_CONTAINER: "true"
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+      RETRIEVER: ${GPT_RESEARCHER_RETRIEVER:-duckduckgo}
+      FAST_LLM: openai:gpt-4o-mini
+      SMART_LLM: openai:gpt-4o-mini
+      STRATEGIC_LLM: openai:gpt-4o-mini
+      EMBEDDING: openai:text-embedding-3-small
+      MAX_ITERATIONS: "2"
+      PYTHONUNBUFFERED: "1"
+    expose:
+      - "8000"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+
   pbmp-workbench:
     build:
       context: .
@@ -124,7 +154,8 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       AI_MODEL: ${AI_MODEL:-gpt-4o-mini}
       PBMP_WORKBENCH_KEY: ${PBMP_WORKBENCH_KEY:-}
-      GPT_RESEARCHER_MCP_URL: ${GPT_RESEARCHER_MCP_URL:-}
+      GPT_RESEARCHER_MCP_URL: ${GPT_RESEARCHER_MCP_URL:-http://pbmp-gptr-mcp:8000/mcp}
+      GPT_RESEARCHER_TIMEOUT_MS: ${GPT_RESEARCHER_TIMEOUT_MS:-90000}
       PBMP_CHANNEL_USER_ID: ${PBMP_CHANNEL_USER_ID:-desktop}
       PBMP_CHANNEL_SOCIETY_ID: ${PBMP_CHANNEL_SOCIETY_ID:-local}
       WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN:-}
@@ -143,6 +174,8 @@ services:
       - "8080"
     depends_on:
       pbmp-agent-service:
+        condition: service_started
+      pbmp-gptr-mcp:
         condition: service_started
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]

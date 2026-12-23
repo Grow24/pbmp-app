@@ -3,7 +3,9 @@ import { fileURLToPath } from 'node:url'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js'
 import { pool } from './db.js'
+import { researchReportText } from './research-client.js'
 
 const rootDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const builtinScript = path.join(rootDir, 'server', 'mcp-pbmp.js')
@@ -78,7 +80,13 @@ export async function ensureMcpServers() {
   const researcherUrl = String(process.env.GPT_RESEARCHER_MCP_URL || '').trim()
   if (!researcherUrl || researcherUrl.includes('${')) return
   const [existing] = await pool.query('SELECT id FROM mcp_servers WHERE slug = ? LIMIT 1', ['gpt-researcher'])
-  if (existing.length) return
+  if (existing.length) {
+    await pool.query(
+      'UPDATE mcp_servers SET name = ?, transport = ?, url = ?, is_active = 1 WHERE slug = ?',
+      ['GPT Researcher', 'http', researcherUrl, 'gpt-researcher'],
+    )
+    return
+  }
   await pool.query(
     `INSERT INTO mcp_servers (slug, name, transport, command, args_json, url, headers_json, is_active)
      VALUES (?,?,?,?,?,?,?,1)`,
@@ -159,13 +167,7 @@ function parametersOf(schema) {
 }
 
 function toolResultText(result) {
-  const parts = Array.isArray(result?.content) ? result.content : []
-  const text = parts
-    .map((part) => (part?.type === 'text' ? part.text : part?.type ? `[${part.type}]` : ''))
-    .filter(Boolean)
-    .join('\n')
-  const body = text || JSON.stringify(result ?? '')
-  return String(body).slice(0, 8000)
+  return String(researchReportText(result)).slice(0, 8000)
 }
 
 async function connectRow(row) {
@@ -173,9 +175,14 @@ async function connectRow(row) {
   let transport
   if (row.transport === 'http') {
     const headers = parseJson(row.headers_json, {})
-    transport = new StreamableHTTPClientTransport(new URL(row.url), {
-      requestInit: { headers },
-    })
+    const url = new URL(row.url)
+    if (url.pathname.endsWith('/sse')) {
+      transport = new SSEClientTransport(url, { requestInit: { headers } })
+    } else {
+      transport = new StreamableHTTPClientTransport(url, {
+        requestInit: { headers },
+      })
+    }
   } else {
     transport = new StdioClientTransport({
       command: row.command,
@@ -235,6 +242,9 @@ export async function openMcpSession() {
   const failures = []
 
   for (const row of rows) {
+    // Chat reaches GPT Researcher through pbmp-canvas research_topic.
+    // The raw researcher tools stay available on the MCP test page.
+    if (row.slug === 'gpt-researcher') continue
     try {
       const client = await connectRow(row)
       clients.push(client)

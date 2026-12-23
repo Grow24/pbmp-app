@@ -18,6 +18,11 @@ model_list:
     litellm_params:
       model: openai/gpt-4o-mini
       api_key: os.environ/OPENAI_API_KEY
+  - model_name: pbmp-local
+    litellm_params:
+      model: os.environ/PBMP_LOCAL_MODEL
+      api_base: os.environ/PBMP_LOCAL_MODEL_URL
+      api_key: os.environ/PBMP_LOCAL_MODEL_KEY
 
 litellm_settings:
   drop_params: true
