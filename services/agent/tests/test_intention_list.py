@@ -6,6 +6,7 @@ from pbmp_agent.llm import (
     padded_intention_message,
     proposal_from_catalog,
     proposal_from_selection,
+    wants_browser_task,
     wants_web_research,
 )
 
@@ -103,3 +104,10 @@ def test_web_research_stays_off_the_stored_agent_path():
     assert proposal.intention == "unsupported"
     stored = interpret("search the sales review policy", mode="deterministic")
     assert stored.intention == "retrieve_knowledge"
+
+
+def test_browser_task_stays_off_the_stored_agent_path():
+    assert wants_browser_task("Open https://example.com and tell me the heading")
+    assert not wants_browser_task("Research the latest NVIDIA outlook on the web")
+    proposal = interpret("Open https://example.com and tell me the heading", mode="deterministic")
+    assert proposal.intention == "unsupported"

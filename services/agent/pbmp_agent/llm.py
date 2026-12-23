@@ -182,6 +182,17 @@ def proposal_from_catalog(payload: dict) -> IntentionProposal:
     return IntentionProposal.model_validate({"intention": selected, **values})
 
 
+def wants_browser_task(message: str) -> bool:
+    text = str(message or "").strip().lower()
+    if not text:
+        return False
+    opens_site = any(word in text for word in ("open ", "visit ", "browse ")) and (
+        "http://" in text or "https://" in text or "website" in text or "web page" in text or "webpage" in text
+    )
+    competitor_prices = ("competitor" in text) and any(word in text for word in ("pricing", "price", "prices", "website", "site"))
+    return opens_site or competitor_prices
+
+
 def wants_web_research(message: str) -> bool:
     text = str(message or "").strip().lower()
     if any(hint in text for hint in (
@@ -199,7 +210,7 @@ def wants_web_research(message: str) -> bool:
 
 
 def interpret(message: str, mode: str | None = None) -> IntentionProposal:
-    if wants_web_research(message):
+    if wants_browser_task(message) or wants_web_research(message):
         return IntentionProposal(intention="unsupported")
     selected = mode or llm_mode()
     if selected == "deterministic":

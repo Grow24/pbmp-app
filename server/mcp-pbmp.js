@@ -33,6 +33,7 @@ import {
   searchKnowledge,
 } from './mcp-records.js'
 import { researchTopic } from './research-client.js'
+import { browseWebsite } from './browser-client.js'
 
 const server = new McpServer({ name: 'pbmp-canvas', version: '0.2.0' })
 
@@ -770,6 +771,19 @@ server.registerTool(
     annotations: READ,
   },
   async ({ topic }) => run('research_topic', { topic }, async () => jsonText(await researchTopic(topic))),
+)
+
+server.registerTool(
+  'browse_website',
+  {
+    title: 'Browse a website',
+    description: 'Ask the optional Browser Use MCP server to open an allowed public website and return the visible text. If that server is not connected, say so. Do not invent page text. Do not log in, pay, or upload.',
+    inputSchema: {
+      task: z.string().describe('Browser task that includes the public https URL to open'),
+    },
+    annotations: READ,
+  },
+  async ({ task }) => run('browse_website', { task }, async () => jsonText(await browseWebsite(task))),
 )
 
 server.registerTool(

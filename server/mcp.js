@@ -77,20 +77,25 @@ export async function ensureMcpServers() {
       ],
     )
   }
-  const researcherUrl = String(process.env.GPT_RESEARCHER_MCP_URL || '').trim()
-  if (!researcherUrl || researcherUrl.includes('${')) return
-  const [existing] = await pool.query('SELECT id FROM mcp_servers WHERE slug = ? LIMIT 1', ['gpt-researcher'])
+  await syncHttpMcpServer('gpt-researcher', 'GPT Researcher', process.env.GPT_RESEARCHER_MCP_URL)
+  await syncHttpMcpServer('browser-use', 'Browser Use', process.env.BROWSER_USE_MCP_URL)
+}
+
+async function syncHttpMcpServer(slug, name, rawUrl) {
+  const url = String(rawUrl || '').trim()
+  if (!url || url.includes('${')) return
+  const [existing] = await pool.query('SELECT id FROM mcp_servers WHERE slug = ? LIMIT 1', [slug])
   if (existing.length) {
     await pool.query(
       'UPDATE mcp_servers SET name = ?, transport = ?, url = ?, is_active = 1 WHERE slug = ?',
-      ['GPT Researcher', 'http', researcherUrl, 'gpt-researcher'],
+      [name, 'http', url, slug],
     )
     return
   }
   await pool.query(
     `INSERT INTO mcp_servers (slug, name, transport, command, args_json, url, headers_json, is_active)
      VALUES (?,?,?,?,?,?,?,1)`,
-    ['gpt-researcher', 'GPT Researcher', 'http', null, '[]', researcherUrl, '{}'],
+    [slug, name, 'http', null, '[]', url, '{}'],
   )
 }
 
@@ -242,9 +247,9 @@ export async function openMcpSession() {
   const failures = []
 
   for (const row of rows) {
-    // Chat reaches GPT Researcher through pbmp-canvas research_topic.
-    // The raw researcher tools stay available on the MCP test page.
-    if (row.slug === 'gpt-researcher') continue
+    // Chat reaches GPT Researcher and Browser Use through pbmp-canvas tools.
+    // The raw researcher and browser tools stay available on the MCP test page.
+    if (row.slug === 'gpt-researcher' || row.slug === 'browser-use') continue
     try {
       const client = await connectRow(row)
       clients.push(client)

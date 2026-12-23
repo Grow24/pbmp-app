@@ -36,6 +36,8 @@ wa-crm/
 .deps/
 services/gptr-mcp/.env
 services/gptr-mcp/logs/
+services/browser-use-mcp/.env
+services/browser-use-mcp/logs/
 __pycache__/
 .pytest_cache/
 *.pyc
