@@ -431,4 +431,18 @@ export async function ensureSchema() {
       KEY sender_created (sender, created_at)
     )
   `)
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS pbmp_execution_jobs (
+      job_id VARCHAR(40) PRIMARY KEY,
+      requester VARCHAR(80) NOT NULL,
+      application VARCHAR(40) NOT NULL,
+      workload VARCHAR(40) NOT NULL,
+      mode VARCHAR(32) NOT NULL,
+      strategy VARCHAR(32) NOT NULL,
+      status VARCHAR(20) NOT NULL,
+      record_json LONGTEXT NOT NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      KEY created_at (created_at)
+    )
+  `)
 }

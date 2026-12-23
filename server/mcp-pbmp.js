@@ -2,6 +2,7 @@ import { McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mc
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod'
 import { pool } from './db.js'
+import { executionStatus, submitExecution } from './execution-manager.js'
 import {
   STATIC_RESOURCES,
   charterText,
@@ -740,6 +741,43 @@ server.registerPrompt(
   async ({ project_id }) => promptResult(
     `Review requirements for ${project_id}. Read the charter with read_resource at pbmp://projects/${project_id}/charter. Propose gaps. Do not call create_requirement until the user agrees.`,
   ),
+)
+
+server.registerTool(
+  'run_execution',
+  {
+    title: 'Run PBMP execution',
+    description: 'Ask the PBMP Execution Manager to run the approved sum workload locally or through Bacalhau. Use mode local-only to keep the data on this machine.',
+    inputSchema: {
+      numbers: z.array(z.number().int()).min(1).max(30).describe('Whole numbers to add'),
+      mode: z.enum(['local-only', 'distributed-private', 'distributed-hybrid', 'auto']).optional().describe('Execution mode. Defaults to auto.'),
+      require_gpu: z.boolean().optional().describe('Require a GPU-capable node'),
+    },
+    annotations: WRITE,
+  },
+  async ({ numbers, mode, require_gpu }) => run('run_execution', { numbers, mode, require_gpu }, async () => {
+    const selected = mode || 'auto'
+    const result = await submitExecution({
+      workload: 'sum',
+      numbers,
+      mode: selected,
+      dataLocation: selected === 'local-only' ? 'local' : 'any',
+      requireGpu: Boolean(require_gpu),
+      requester: 'mcp',
+      application: 'mcp',
+    }, { pool })
+    return jsonText(result)
+  }),
+)
+
+server.registerTool(
+  'execution_status',
+  {
+    title: 'PBMP execution status',
+    description: 'Show the PBMP Execution Manager, its local executor and the Bacalhau compute nodes.',
+    annotations: READ,
+  },
+  async () => run('execution_status', {}, async () => jsonText(await executionStatus())),
 )
 
 await ensureBusinessRecords()

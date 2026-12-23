@@ -12,6 +12,7 @@ import { ensureMcpServers, registerMcpRoutes } from './mcp.js'
 import { ensureBusinessRecords } from './mcp-records.js'
 import { registerPublicPages } from './public-pages.js'
 import { registerWhatsAppPaymentRoutes } from './whatsapp-payment.js'
+import { registerExecutionRoutes } from './execution-manager.js'
 import { ffmpegReady } from './whatsapp-speech.js'
 
 dotenv.config()
@@ -501,6 +502,7 @@ const whatsappRoutes = registerAiRoutes(app)
 registerMcpRoutes(app)
 registerPublicPages(app)
 registerWhatsAppPaymentRoutes(app, pool)
+registerExecutionRoutes(app, pool)
 
 if (fs.existsSync(path.join(distDir, 'index.html'))) {
   app.use(express.static(distDir))

@@ -2940,7 +2940,7 @@ export function registerAiRoutes(app) {
         continue
       }
       if (!chosen && readWhatsAppBacalhau(question)) {
-        const response = (await runWhatsAppBacalhau(question)) || 'Bacalhau could not run this request just now.'
+        const response = (await runWhatsAppBacalhau(question, process.env, { pool, sender })) || 'Bacalhau could not run this request just now.'
         const sendResult = await sendWhatsAppText(item.from, response)
         const sent = Boolean(sendResult.ok)
         try {
@@ -3872,7 +3872,7 @@ export function registerAiRoutes(app) {
           continue
         }
         if (!response && readWhatsAppBacalhau(question)) {
-          response = (await runWhatsAppBacalhau(question)) || 'Bacalhau could not run this request just now.'
+          response = (await runWhatsAppBacalhau(question, process.env, { pool, sender })) || 'Bacalhau could not run this request just now.'
           try {
             await saveWhatsAppJobReply(pool, item.id, response)
           } catch (error) {
