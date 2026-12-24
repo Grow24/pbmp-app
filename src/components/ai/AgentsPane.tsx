@@ -14,6 +14,12 @@ export function AgentsPane() {
         These are not separate people or ChatGPT accounts. They are <span className="font-medium text-slate-800">role lenses</span> on the same bound chat
         {binding ? ` (${binding})` : ''}. Pick one, then ask — the assistant answers in that voice, still from this canvas. Switch the tab and the chat changes; the role stays until you pick another.
       </p>
+      <div className="mt-3 rounded border border-slate-200 bg-slate-50 px-3 py-2.5 text-[12px] leading-relaxed text-slate-600">
+        <p className="font-medium text-slate-800">External agent stack</p>
+        <p className="mt-1"><span className="font-medium text-slate-700">Manufacturer:</span> GPT Researcher, Browser Use, and OpenHands each do one specialist job.</p>
+        <p className="mt-1"><span className="font-medium text-slate-700">Aggregator:</span> LiteLLM sits in front of OpenAI, and OpenRouter when that key is set. Situation rules choose the model.</p>
+        <p className="mt-1"><span className="font-medium text-slate-700">Manager:</span> PBMP Workbench receives the question, picks the agent or tool, and keeps the guardrails. Pattern agents cover SDR, lead drafts, deal stages, ticket triage, and inventory.</p>
+      </div>
 
       <div className="mt-3 space-y-2">
         {agents.map((agent) => {

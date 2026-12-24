@@ -222,8 +222,34 @@ def wants_code_task(message: str) -> bool:
     return (failed_tests and (python_service or propose_fix or "investigate" in text)) or (python_service and propose_fix) or code_work
 
 
+def wants_pattern_agent(message: str) -> bool:
+    text = str(message or "").strip().lower()
+    if not text:
+        return False
+    return any(hint in text for hint in (
+        "qualify the stored leads",
+        "lead qualification",
+        "sdr agent",
+        "run the sdr",
+        "sales development",
+        "follow-up draft",
+        "follow up draft",
+        "incoming leads",
+        "stage history",
+        "deal stage",
+        "stage summarizer",
+        "triage the incoming tickets",
+        "ticket escalation",
+        "incoming tickets",
+        "check inventory",
+        "inventory for shortages",
+        "stock levels",
+        "dead stock",
+    ))
+
+
 def interpret(message: str, mode: str | None = None) -> IntentionProposal:
-    if wants_browser_task(message) or wants_web_research(message) or wants_code_task(message):
+    if wants_browser_task(message) or wants_web_research(message) or wants_code_task(message) or wants_pattern_agent(message):
         return IntentionProposal(intention="unsupported")
     selected = mode or llm_mode()
     if selected == "deterministic":

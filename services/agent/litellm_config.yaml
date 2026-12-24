@@ -1,5 +1,11 @@
 # LiteLLM Proxy for PBMP. Keys come from the environment, not from this file.
-# Agents call the aliases below. They do not call OpenAI, Gemini, or Claude directly.
+# Agents call the aliases below. They do not call OpenAI, OpenRouter, Gemini, or Claude directly.
+# Situation rules live in server/model-router.js:
+#   intention -> pbmp-intention / pbmp-or-intention
+#   communication and tool phrasing -> pbmp-communication / pbmp-or-communication
+#   reasoning -> pbmp-reasoning / pbmp-or-reasoning
+#   local model -> pbmp-local
+# OpenRouter aliases are called only when OPENROUTER_API_KEY is set.
 
 model_list:
   - model_name: pbmp-intention
@@ -18,6 +24,18 @@ model_list:
     litellm_params:
       model: openai/gpt-4o-mini
       api_key: os.environ/OPENAI_API_KEY
+  - model_name: pbmp-or-intention
+    litellm_params:
+      model: openrouter/openai/gpt-4o-mini
+      api_key: os.environ/OPENROUTER_API_KEY
+  - model_name: pbmp-or-communication
+    litellm_params:
+      model: openrouter/openai/gpt-4o-mini
+      api_key: os.environ/OPENROUTER_API_KEY
+  - model_name: pbmp-or-reasoning
+    litellm_params:
+      model: openrouter/openai/gpt-4o-mini
+      api_key: os.environ/OPENROUTER_API_KEY
   - model_name: pbmp-local
     litellm_params:
       model: os.environ/PBMP_LOCAL_MODEL

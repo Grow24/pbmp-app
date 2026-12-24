@@ -1,5 +1,6 @@
 import { pool } from './db.js'
 import { searchKnowledgeRag } from './knowledge-rag.js'
+import { ensurePatternRecords } from './pattern-agents.js'
 
 function dateText(value) {
   if (!value) return ''
@@ -156,6 +157,7 @@ export async function ensureBusinessRecords() {
     )
   }
   await ensureSocietyRecords()
+  await ensurePatternRecords()
 }
 
 async function ensureSalesTargetColumn() {

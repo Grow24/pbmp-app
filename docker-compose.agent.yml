@@ -14,8 +14,11 @@ services:
     command: ["--config", "/app/config.yaml", "--port", "4000"]
     environment:
       OPENAI_API_KEY: ${OPENAI_API_KEY}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
       PBMP_REASONING_MODEL: ${PBMP_REASONING_MODEL:-openai/gpt-4o-mini}
+      PBMP_OPENROUTER_MODEL: ${PBMP_OPENROUTER_MODEL:-openrouter/openai/gpt-4o-mini}
+      PBMP_OPENROUTER_REASONING_MODEL: ${PBMP_OPENROUTER_REASONING_MODEL:-openrouter/openai/gpt-4o-mini}
       PBMP_LOCAL_MODEL_URL: ${PBMP_LOCAL_MODEL_URL:-http://host.docker.internal:11434/v1}
       PBMP_LOCAL_MODEL: ${PBMP_LOCAL_MODEL:-openai/llama3.2}
       PBMP_LOCAL_MODEL_KEY: ${PBMP_LOCAL_MODEL_KEY:-ollama}
@@ -192,6 +195,8 @@ services:
       PBMP_AGENT_TIMEOUT_MS: ${PBMP_AGENT_TIMEOUT_MS:-30000}
       LITELLM_BASE_URL: http://pbmp-llm-gateway:4000/v1
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      PBMP_LLM_PROVIDER: ${PBMP_LLM_PROVIDER:-openai}
       AI_BASE_URL: ${AI_BASE_URL:-https://api.openai.com/v1}
       AI_API_KEY: ${AI_API_KEY:-${OPENAI_API_KEY:-}}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}

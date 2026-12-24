@@ -35,6 +35,13 @@ import {
 import { researchTopic } from './research-client.js'
 import { browseWebsite } from './browser-client.js'
 import { runCodeTask } from './openhands-client.js'
+import {
+  planStoredInventory,
+  qualifyStoredLeads,
+  runStoredSdr,
+  summarizeStoredDeal,
+  triageStoredTickets,
+} from './pattern-agents.js'
 
 const server = new McpServer({ name: 'pbmp-canvas', version: '0.2.0' })
 
@@ -798,6 +805,59 @@ server.registerTool(
     annotations: READ,
   },
   async ({ task }) => run('run_code_task', { task }, async () => jsonText(await runCodeTask(task))),
+)
+
+server.registerTool(
+  'run_sdr',
+  {
+    title: 'Run stored SDR',
+    description: 'Read stored leads, qualify them, draft objection handling, propose a CRM status, and draft a follow-up meeting. Do not send email, update CRM, or book a meeting.',
+    annotations: READ,
+  },
+  async () => run('run_sdr', {}, async () => jsonText(await runStoredSdr())),
+)
+
+server.registerTool(
+  'qualify_leads',
+  {
+    title: 'Qualify stored leads',
+    description: 'Read stored PBMP leads, mark hot, incomplete, junk, or human review, and draft a follow-up for approval. Do not send email. Do not invent a lead.',
+    annotations: READ,
+  },
+  async () => run('qualify_leads', {}, async () => jsonText(await qualifyStoredLeads())),
+)
+
+server.registerTool(
+  'summarize_deal_stages',
+  {
+    title: 'Summarize deal stage history',
+    description: 'Read the stored stage history for one deal and return a timeline. Use DEAL-21 when the user did not name another stored deal. Do not invent a deal.',
+    inputSchema: {
+      deal_id: z.string().optional().describe('Stored deal id such as DEAL-21'),
+    },
+    annotations: READ,
+  },
+  async ({ deal_id }) => run('summarize_deal_stages', { deal_id }, async () => jsonText(await summarizeStoredDeal(deal_id || 'DEAL-21'))),
+)
+
+server.registerTool(
+  'triage_tickets',
+  {
+    title: 'Triage stored tickets',
+    description: 'Read stored tickets, assign a queue, and route high-risk language to a manager. Do not invent a ticket. Do not close a ticket from this tool.',
+    annotations: READ,
+  },
+  async () => run('triage_tickets', {}, async () => jsonText(await triageStoredTickets('local'))),
+)
+
+server.registerTool(
+  'plan_inventory',
+  {
+    title: 'Plan stored inventory',
+    description: 'Read stored stock rows, flag shortages and dead stock, and draft a purchase quantity. Do not place a purchase order.',
+    annotations: READ,
+  },
+  async () => run('plan_inventory', {}, async () => jsonText(await planStoredInventory())),
 )
 
 server.registerTool(

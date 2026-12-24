@@ -82,6 +82,18 @@ import { inspectOpenHands, runCodeTask, wantsCodeTask } from './openhands-client
 import { wantsStoredKnowledge } from './knowledge-rag.js'
 import { searchKnowledge } from './mcp-records.js'
 import { readChatConfig, readMediaConfig } from './ai-config.js'
+import { inspectRouter, routeModel } from './model-router.js'
+import { inspectAgentStack } from './agent-stack.js'
+import {
+  patternReportText,
+  runPatternAgent,
+  wantsInventoryPlan,
+  wantsLeadWork,
+  wantsPatternAgent,
+  wantsSdr,
+  wantsStageHistory,
+  wantsTicketTriage,
+} from './pattern-agents.js'
 import {
   clearWhatsAppWait,
   loadWhatsAppWait,
@@ -195,9 +207,12 @@ function buildInfoPath({
   fallbackError,
   taggedCount = 0,
   mcpNotes = [],
+  routedModel = '',
+  situation = '',
 }) {
   const config = aiConfig()
   const provider = detectProvider(config)
+  const modelName = routedModel || config.model
   const blocks = Array.isArray(context.blocks) ? context.blocks : []
   const titles = blocks
     .map((block) => block.title || block.type)
@@ -228,7 +243,7 @@ function buildInfoPath({
     steps.push({
       n: 4,
       title: provider.label,
-      detail: `Called ${config.base}/chat/completions · model ${config.model}. Sent: system prompt (PBMP role + canvas facts), last ${Math.min(historyCount, 16)} turns, this question${imageName ? `, and image ${imageName}` : ''}. Did not send DB passwords or other users' chats.`,
+      detail: `Called ${config.base}/chat/completions · model ${modelName}${situation ? ` · situation ${situation}` : ''}. Sent: system prompt (PBMP role + canvas facts), last ${Math.min(historyCount, 16)} turns, this question${imageName ? `, and image ${imageName}` : ''}. Did not send DB passwords or other users' chats.`,
     })
   } else if (fallbackError) {
     steps.push({
@@ -266,6 +281,15 @@ function buildInfoPath({
     provider: usedRemote ? provider.label : fallbackError ? 'Local fallback' : 'Local canvas assistant',
     steps: steps.map((step, index) => ({ ...step, n: index + 1 })),
   }
+}
+
+function patternToolName(message) {
+  if (wantsSdr(message)) return 'run_sdr'
+  if (wantsLeadWork(message)) return 'qualify_leads'
+  if (wantsStageHistory(message)) return 'summarize_deal_stages'
+  if (wantsTicketTriage(message)) return 'triage_tickets'
+  if (wantsInventoryPlan(message)) return 'plan_inventory'
+  return 'pattern_agent'
 }
 
 function aiConfig() {
@@ -1432,9 +1456,10 @@ function messageText(content) {
   return ''
 }
 
-async function completeOpenAi({ messages, tools, signal, source = 'chat' }) {
+async function completeOpenAi({ messages, tools, signal, source = 'chat', model }) {
   const config = aiConfig()
-  const payload = { model: config.model, messages }
+  const selected = model || config.model
+  const payload = { model: selected, messages }
   if (tools?.length) payload.tools = tools
   const response = await fetch(`${config.base}/chat/completions`, {
     method: 'POST',
@@ -1451,7 +1476,7 @@ async function completeOpenAi({ messages, tools, signal, source = 'chat' }) {
   }
   const json = await response.json()
   try {
-    await recordUsage(pool, source, config.model, json.usage)
+    await recordUsage(pool, source, selected, json.usage)
   } catch (error) {
     console.error('OpenAI usage could not be recorded', error?.message || error)
   }
@@ -1460,8 +1485,9 @@ async function completeOpenAi({ messages, tools, signal, source = 'chat' }) {
   return message
 }
 
-async function streamOpenAi({ messages, signal }) {
+async function streamOpenAi({ messages, signal, model }) {
   const config = aiConfig()
+  const selected = model || config.model
   const response = await fetch(`${config.base}/chat/completions`, {
     method: 'POST',
     headers: {
@@ -1469,7 +1495,7 @@ async function streamOpenAi({ messages, signal }) {
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
-      model: config.model,
+      model: selected,
       stream: true,
       stream_options: { include_usage: true },
       messages,
@@ -1607,16 +1633,23 @@ export function registerAiRoutes(app) {
 
   app.get('/api/ai/status', async (_req, res) => {
     const config = aiConfig()
+    const agent = await inspectAgent()
+    const researcher = await inspectResearcher()
+    const browser = await inspectBrowser()
+    const openhands = await inspectOpenHands()
+    const router = inspectRouter(process.env, config.gateway)
     res.json({
       configured: config.configured,
       model: config.model,
       provider: config.configured ? config.base : 'local-canvas',
       gateway: config.gateway,
-      agent: await inspectAgent(),
-      researcher: await inspectResearcher(),
-      browser: await inspectBrowser(),
-      openhands: await inspectOpenHands(),
+      agent,
+      researcher,
+      browser,
+      openhands,
       localModel: await inspectLocalModel(),
+      router,
+      stack: inspectAgentStack({ researcher, browser, openhands, router, agent }),
     })
   })
 
@@ -4116,6 +4149,8 @@ export function registerAiRoutes(app) {
       imageName: image?.name,
       mentions: tagged.map((person) => person.name),
       taggedCount: replaceUserMessageId ? 0 : tagged.length,
+      routedModel: '',
+      situation: '',
     }
 
     let full = ''
@@ -4123,6 +4158,13 @@ export function registerAiRoutes(app) {
     let mcpSession = null
     try {
       const config = aiConfig()
+      const routed = routeModel({
+        message: trimmed,
+        gateway: config.gateway,
+        fallbackModel: config.model,
+      })
+      pathArgs.routedModel = routed.alias
+      pathArgs.situation = routed.situation
       if (config.configured) {
         mcpSession = await openMcpSession()
         const mcpNotes = mcpSession.failures.map((item) => `${item.name} did not connect (${item.error}).`)
@@ -4190,6 +4232,31 @@ export function registerAiRoutes(app) {
             report.slice(0, 8000) || 'GPT Researcher returned no report.',
           ].join('\n')
         }
+        if (wantsPatternAgent(trimmed) && !wantsBrowserTask(trimmed) && !wantsCodeTask(trimmed) && !wantsWebResearch(trimmed)) {
+          const toolName = patternToolName(trimmed)
+          writeEvent(res, { type: 'tool', name: toolName, status: 'start', detail: `Calling ${toolName}` })
+          let report = ''
+          let ok = false
+          try {
+            const result = await runPatternAgent(trimmed)
+            report = patternReportText(result)
+            ok = !result?.error
+          } catch (error) {
+            report = error.message || 'The pattern agent could not read the stored records.'
+          }
+          mcpNotes.push(`${toolName} returned ${report.length} characters.`)
+          writeEvent(res, { type: 'tool', name: toolName, status: ok ? 'done' : 'error', detail: report.slice(0, 240) })
+          const patternNote = [
+            '',
+            'A PBMP pattern agent already ran for this question. Answer from this stored result.',
+            'Do not invent a lead, deal, ticket, or stock figure that is not in this result.',
+            'Do not send email, close a ticket, or place a purchase order.',
+            report.slice(0, 8000) || 'The pattern agent returned no stored result.',
+          ].join('\n')
+          messages[0].content += patternNote
+          const last = messages[messages.length - 1]
+          if (last?.role === 'user' && typeof last.content === 'string') last.content += patternNote
+        }
         if (wantsStoredKnowledge(trimmed)) {
           writeEvent(res, { type: 'tool', name: 'search_knowledge', status: 'start', detail: 'Calling search_knowledge' })
           const found = await searchKnowledge(trimmed, 5)
@@ -4216,6 +4283,7 @@ export function registerAiRoutes(app) {
             'For a web research question, use the GPT Researcher result already attached to this turn. Call research_topic only when that result is missing. If GPT Researcher is not connected, say so. Do not invent web sources. Prefer the newest dated figures in that result.',
             'For a website visit, use the Browser Use result already attached to this turn. Call browse_website only when that result is missing. If Browser Use is not connected, say so. Do not invent page text.',
             'For a code or failed-test task, use the OpenHands result already attached to this turn. Call run_code_task only when that result is missing. If OpenHands is not connected, say so. Do not invent a code change.',
+            'For SDR, lead qualification, deal stage history, ticket triage, or inventory planning, use the pattern-agent result already attached to this turn. Call run_sdr, qualify_leads, summarize_deal_stages, triage_tickets, or plan_inventory only when that result is missing. Do not invent stored records. Do not send email, update CRM, book a meeting, or place a purchase order.',
             'compare_sales_execution runs the approved sales-versus-target workload. run_execution still adds numbers.',
             'Write tools save a row only when confirmed is true. Ask the user first, then call again with confirmed true.',
             ...catalogLines,
@@ -4227,6 +4295,7 @@ export function registerAiRoutes(app) {
               messages,
               tools: mcpSession.tools,
               signal: req.signal,
+              model: routed.alias,
             })
             const calls = Array.isArray(message.tool_calls) ? message.tool_calls : []
             if (!calls.length) {
@@ -4263,20 +4332,20 @@ export function registerAiRoutes(app) {
           }
           if (!full) {
             messages.push({ role: 'user', content: 'Answer the original question from the tool results. Do not call more tools.' })
-            const message = await completeOpenAi({ messages, signal: req.signal })
+            const message = await completeOpenAi({ messages, signal: req.signal, model: routed.alias })
             full = messageText(message.content)
             if (full) await streamText(res, full)
           }
           infoPath = buildInfoPath({ ...pathArgs, usedRemote: true, mcpNotes })
           writeEvent(res, { type: 'path', path: infoPath })
         } else {
-          const body = await streamOpenAi({ messages, signal: req.signal })
+          const body = await streamOpenAi({ messages, signal: req.signal, model: routed.alias })
           const streamed = await readOpenAiStream(body, (piece) => {
             writeEvent(res, { type: 'delta', text: piece })
           })
           full = streamed.text
           try {
-            await recordUsage(pool, 'chat-stream', config.model, streamed.usage)
+            await recordUsage(pool, 'chat-stream', routed.alias, streamed.usage)
           } catch (error) {
             console.error('OpenAI usage could not be recorded', error?.message || error)
           }

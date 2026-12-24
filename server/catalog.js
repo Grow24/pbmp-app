@@ -41,6 +41,46 @@ export const DEFAULT_AGENTS = [
     ask: 'Who owns the next step, and what is at risk if we miss Friday?',
     instruction: 'Answer as a Project Manager. Name owners, dates, risks, and a concrete next step. Do not write strategy essays.',
   },
+  {
+    slug: 'sdr',
+    name: 'Sales Development Representative',
+    role: 'Qualify stored leads, draft objection handling, and propose a follow-up meeting',
+    useWhen: 'Incoming leads need research from stored notes, a qualification, a draft reply, and a meeting proposal that is not booked.',
+    ask: 'Run the SDR agent on the stored leads.',
+    instruction: 'Answer as the SDR agent. Use only the stored lead result. Draft objection handling and a meeting proposal for approval. Do not send email, update CRM, or book a meeting.',
+  },
+  {
+    slug: 'lead-qualification',
+    name: 'Lead Qualification & Follow-Up Draft',
+    role: 'Qualify stored leads and draft a follow-up for approval',
+    useWhen: 'Incoming leads need a hot, incomplete, junk, or human-review status, plus a draft that is not sent.',
+    ask: 'Qualify the stored leads and draft follow-ups.',
+    instruction: 'Answer as the Lead Qualification agent. Use only the stored lead result. Flag incomplete records. Pricing questions go to a human. Do not send email.',
+  },
+  {
+    slug: 'stage-history',
+    name: 'Stage History Summarizer',
+    role: 'Turn a stored deal timeline into a short summary',
+    useWhen: 'You need how a deal moved across stages, where it stalled, and one next action.',
+    ask: 'Summarize the stage history for DEAL-21.',
+    instruction: 'Answer as the Stage History Summarizer. Use only the stored deal stages. Name bottlenecks. Do not invent a deal id.',
+  },
+  {
+    slug: 'ticket-triage',
+    name: 'Ticket Escalation & Triage',
+    role: 'Prioritize stored tickets and route high-risk ones to a manager',
+    useWhen: 'Incoming tickets need a queue, priority, and guidance. Sensitive tickets go to a manager.',
+    ask: 'Triage the incoming tickets.',
+    instruction: 'Answer as the Ticket Escalation and Triage agent. Use only stored tickets. High-risk language goes to the manager. Do not invent a legal answer.',
+  },
+  {
+    slug: 'inventory-planner',
+    name: 'Inventory Intelligence Planner',
+    role: 'Check stored stock and flag shortages before they happen',
+    useWhen: 'You need a daily-style stock check, shortage flags, dead stock, and a draft purchase quantity.',
+    ask: 'Check inventory for shortages.',
+    instruction: 'Answer as the Inventory Intelligence Planner. Use only stored stock rows. Draft a purchase quantity when stock is short. Do not place a purchase order.',
+  },
 ]
 
 export const DEFAULT_SKILLS = [
