@@ -8,6 +8,7 @@ from pbmp_agent.llm import (
     proposal_from_selection,
     wants_browser_task,
     wants_code_task,
+    wants_local_runtime,
     wants_pattern_agent,
     wants_web_research,
 )
@@ -127,4 +128,12 @@ def test_pattern_agent_stays_off_the_stored_agent_path():
     assert wants_pattern_agent("Run the SDR agent on the stored leads.")
     assert not wants_pattern_agent("list projects")
     proposal = interpret("Qualify the stored leads and draft follow-ups.", mode="deterministic")
+    assert proposal.intention == "unsupported"
+
+
+def test_local_runtime_stays_off_the_stored_agent_path():
+    assert wants_local_runtime("Use the local model and say hello.")
+    assert wants_local_runtime("Use ollama and say hello.")
+    assert not wants_local_runtime("list projects")
+    proposal = interpret("Use the local model and say hello.", mode="deterministic")
     assert proposal.intention == "unsupported"

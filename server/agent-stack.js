@@ -21,6 +21,10 @@ export function inspectAgentStack({
       gateway: 'LiteLLM',
       openrouter: Boolean(router?.openrouter),
       provider: router?.provider || 'direct',
+      local: {
+        ollama: 'Downloads the model',
+        llama: 'Runs the GGUF',
+      },
       rules: router?.rules || [],
     },
     manager: {

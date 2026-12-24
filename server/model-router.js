@@ -13,10 +13,16 @@ function envFirst(env, names) {
 
 export const MODEL_RULES = [
   {
+    situation: 'ollama',
+    alias: 'pbmp-ollama',
+    openrouterAlias: 'pbmp-ollama',
+    when: 'The user asks Ollama to answer. Ollama is the downloader and can also serve the model.',
+  },
+  {
     situation: 'local',
     alias: 'pbmp-local',
     openrouterAlias: 'pbmp-local',
-    when: 'The user asks for the local model.',
+    when: 'The user asks for the local model. llama.cpp runs the GGUF that Ollama downloaded.',
   },
   {
     situation: 'intention',
@@ -61,7 +67,8 @@ export function detectSituation(message, hint = '') {
   if (MODEL_RULES.some((rule) => rule.situation === forced)) return forced
   const text = String(message || '').trim().toLowerCase()
   if (!text) return 'communication'
-  if (/\b(local model|pbmp-local|use ollama|use llama)\b/.test(text)) return 'local'
+  if (/\b(use ollama|ollama model|pbmp-ollama)\b/.test(text)) return 'ollama'
+  if (/\b(local model|pbmp-local|use llama|llama\.cpp|llamacpp)\b/.test(text)) return 'local'
   if (/\b(qualify|qualification|sdr|lead|stage history|deal stage|triage|inventory|stock|shortage|reorder|board summary|risk analysis)\b/.test(text)) {
     return 'reasoning'
   }
@@ -80,7 +87,7 @@ export function routeModel({ message = '', situation = '', gateway = '', fallbac
       rule: rule.when,
     }
   }
-  const provider = chosen === 'local' ? 'local' : preferredProvider(env)
+  const provider = chosen === 'local' || chosen === 'ollama' ? chosen : preferredProvider(env)
   const alias = provider === 'openrouter' ? rule.openrouterAlias : rule.alias
   return {
     situation: chosen,
@@ -97,7 +104,7 @@ export function inspectRouter(env = process.env, gateway = '') {
     provider: gateway === 'litellm' ? preferredProvider(env) : 'direct',
     rules: MODEL_RULES.map((rule) => ({
       situation: rule.situation,
-      alias: preferredProvider(env) === 'openrouter' && rule.situation !== 'local' ? rule.openrouterAlias : rule.alias,
+      alias: preferredProvider(env) === 'openrouter' && rule.situation !== 'local' && rule.situation !== 'ollama' ? rule.openrouterAlias : rule.alias,
       when: rule.when,
     })),
   }

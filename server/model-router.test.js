@@ -47,6 +47,24 @@ test('a missing OpenRouter key keeps the OpenAI aliases', () => {
   assert.equal(snapshot.rules.find((rule) => rule.situation === 'communication').alias, 'pbmp-communication')
 })
 
+test('local and Ollama questions stay on their own aliases', () => {
+  const llama = routeModel({
+    message: 'Use the local model and say hello.',
+    gateway: 'litellm',
+    env: { OPENAI_API_KEY: 'openai-key', OPENROUTER_API_KEY: 'or-key', PBMP_LLM_PROVIDER: 'openrouter' },
+  })
+  assert.equal(llama.situation, 'local')
+  assert.equal(llama.alias, 'pbmp-local')
+
+  const ollama = routeModel({
+    message: 'Use ollama and say hello.',
+    gateway: 'litellm',
+    env: { OPENAI_API_KEY: 'openai-key' },
+  })
+  assert.equal(ollama.situation, 'ollama')
+  assert.equal(ollama.alias, 'pbmp-ollama')
+})
+
 test('direct chat keeps the configured model', () => {
   const routed = routeModel({
     message: 'Qualify the stored leads.',

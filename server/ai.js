@@ -249,7 +249,7 @@ function buildInfoPath({
     steps.push({
       n: 4,
       title: `${provider.label} failed — local fallback`,
-      detail: `Tried ${config.base} · ${config.model}, then stopped. Error: ${String(fallbackError).slice(0, 180)}. Reply was built here from canvas facts. ChatGPT / Gemini were not used for the final answer.`,
+      detail: `Tried ${config.base} · ${modelName}, then stopped. Error: ${String(fallbackError).slice(0, 180)}. Reply was built here from canvas facts. ChatGPT / Gemini were not used for the final answer.`,
     })
   } else {
     steps.push({
@@ -1485,7 +1485,13 @@ async function completeOpenAi({ messages, tools, signal, source = 'chat', model 
   return message
 }
 
-async function streamOpenAi({ messages, signal, model }) {
+function chatAbortSignal(signal, timeoutMs = 120000) {
+  const timeout = AbortSignal.timeout(timeoutMs)
+  if (!signal) return timeout
+  return AbortSignal.any([signal, timeout])
+}
+
+async function streamOpenAi({ messages, signal, model, timeoutMs = 120000 }) {
   const config = aiConfig()
   const selected = model || config.model
   const response = await fetch(`${config.base}/chat/completions`, {
@@ -1500,7 +1506,7 @@ async function streamOpenAi({ messages, signal, model }) {
       stream_options: { include_usage: true },
       messages,
     }),
-    signal: signal || AbortSignal.timeout(120000),
+    signal: chatAbortSignal(signal, timeoutMs),
   })
   if (!response.ok) {
     const detail = await response.text()
@@ -1509,7 +1515,20 @@ async function streamOpenAi({ messages, signal, model }) {
   return response.body
 }
 
-function buildModelMessages({ history, context, message, imageData }) {
+function buildModelMessages({ history, context, message, imageData, compact = false }) {
+  if (compact) {
+    const facts = summarizeContext(context).slice(0, 900)
+    const system = [
+      'You are the PBMP workbench assistant running on a local model.',
+      'Answer in one short reply. Use a canvas fact only when it helps the question.',
+      facts,
+    ].join('\n')
+    const prior = history
+      .filter((item) => item.role === 'user' || item.role === 'assistant')
+      .slice(-4)
+      .map((item) => ({ role: item.role, content: String(item.text || '').slice(0, 400) }))
+    return [{ role: 'system', content: system }, ...prior, { role: 'user', content: message }]
+  }
   const system = [
     'You are the PBMP workbench assistant. You sit beside the user\'s current canvas.',
     (() => {
@@ -4165,16 +4184,32 @@ export function registerAiRoutes(app) {
       })
       pathArgs.routedModel = routed.alias
       pathArgs.situation = routed.situation
-      if (config.configured) {
+      let localRuntimeDown = ''
+      if (routed.situation === 'local' || routed.situation === 'ollama') {
+        const local = await inspectLocalModel()
+        const runtime = routed.situation === 'ollama' ? local.ollama : local.llama
+        if (!runtime?.ok) {
+          const label = routed.situation === 'ollama' ? 'Ollama' : 'llama.cpp'
+          localRuntimeDown = `${label} is not running, so PBMP did not call a cloud model for this local question.`
+        }
+      }
+      if (localRuntimeDown) {
+        full = localRuntimeDown
+        await streamText(res, full)
+        infoPath = buildInfoPath({ ...pathArgs, usedRemote: false, fallbackError: full })
+        writeEvent(res, { type: 'path', path: infoPath })
+      } else if (config.configured) {
         mcpSession = await openMcpSession()
         const mcpNotes = mcpSession.failures.map((item) => `${item.name} did not connect (${item.error}).`)
         infoPath = buildInfoPath({ ...pathArgs, usedRemote: true, mcpNotes })
         writeEvent(res, { type: 'path', path: infoPath })
+        const localChat = routed.situation === 'local' || routed.situation === 'ollama'
         const messages = buildModelMessages({
           history: history.filter((item) => item.id !== assistantId),
           context: { ...context, agentSlug, skillSlug },
           message: trimmed,
           imageData: image?.dataUrl,
+          compact: localChat,
         })
         if (wantsCodeTask(trimmed)) {
           writeEvent(res, { type: 'tool', name: 'run_code_task', status: 'start', detail: 'Calling run_code_task' })
@@ -4270,7 +4305,7 @@ export function registerAiRoutes(app) {
             report.slice(0, 8000),
           ].join('\n')
         }
-        if (mcpSession.tools.length) {
+        if (mcpSession.tools.length && !localChat) {
           const catalogLines = (mcpSession.catalog || []).flatMap((item) => [
             item.resources.length ? `Resources on ${item.server}: ${item.resources.join(', ')}. Read one with the read_resource tool.` : '',
             item.prompts.length ? `Prompts on ${item.server}: ${item.prompts.join(', ')}.` : '',
@@ -4339,7 +4374,12 @@ export function registerAiRoutes(app) {
           infoPath = buildInfoPath({ ...pathArgs, usedRemote: true, mcpNotes })
           writeEvent(res, { type: 'path', path: infoPath })
         } else {
-          const body = await streamOpenAi({ messages, signal: req.signal, model: routed.alias })
+          const body = await streamOpenAi({
+            messages,
+            signal: req.signal,
+            model: routed.alias,
+            timeoutMs: localChat ? 180000 : 120000,
+          })
           const streamed = await readOpenAiStream(body, (piece) => {
             writeEvent(res, { type: 'delta', text: piece })
           })

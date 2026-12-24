@@ -31,6 +31,9 @@ src-tauri/gen/
 # Reference-only copy; do not publish with pbmp-app
 wa-crm/
 
+# Local Ollama downloads and llama.cpp GGUF files. These stay on disk, not in git.
+data/
+
 # Python agent services
 .venv/
 .deps/

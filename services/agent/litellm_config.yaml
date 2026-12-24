@@ -4,7 +4,8 @@
 #   intention -> pbmp-intention / pbmp-or-intention
 #   communication and tool phrasing -> pbmp-communication / pbmp-or-communication
 #   reasoning -> pbmp-reasoning / pbmp-or-reasoning
-#   local model -> pbmp-local
+#   local model -> pbmp-local (llama.cpp runs the GGUF)
+#   ollama -> pbmp-ollama (Ollama downloaded the model and can serve it)
 # OpenRouter aliases are called only when OPENROUTER_API_KEY is set.
 
 model_list:
@@ -40,6 +41,11 @@ model_list:
     litellm_params:
       model: os.environ/PBMP_LOCAL_MODEL
       api_base: os.environ/PBMP_LOCAL_MODEL_URL
+      api_key: os.environ/PBMP_LOCAL_MODEL_KEY
+  - model_name: pbmp-ollama
+    litellm_params:
+      model: os.environ/PBMP_OLLAMA_MODEL
+      api_base: os.environ/PBMP_OLLAMA_URL
       api_key: os.environ/PBMP_LOCAL_MODEL_KEY
 
 litellm_settings:

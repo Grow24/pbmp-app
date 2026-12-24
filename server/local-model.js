@@ -1,4 +1,4 @@
-/** Optional local OpenAI-compatible model, such as Ollama, llama.cpp, or vLLM. */
+/** Ollama downloads the local model. llama.cpp runs the GGUF behind LiteLLM alias pbmp-local. */
 
 function envFirst(env, names) {
   for (const key of names) {
@@ -11,12 +11,32 @@ function envFirst(env, names) {
   return ''
 }
 
+function cleanUrl(value, fallback) {
+  return (value || fallback).replace(/\/$/, '')
+}
+
 export function localModelConfig(env = process.env) {
-  const url = (envFirst(env, ['PBMP_LOCAL_MODEL_URL']) || 'http://127.0.0.1:11434/v1').replace(/\/$/, '')
+  const llamaUrl = cleanUrl(
+    envFirst(env, ['PBMP_LLAMA_URL', 'PBMP_LOCAL_MODEL_URL']),
+    'http://127.0.0.1:11436/v1',
+  )
+  const ollamaUrl = cleanUrl(envFirst(env, ['PBMP_OLLAMA_URL']), 'http://127.0.0.1:11435/v1')
   return {
-    url,
-    model: envFirst(env, ['PBMP_LOCAL_MODEL']) || '',
+    url: llamaUrl,
+    model: envFirst(env, ['PBMP_LOCAL_MODEL']) || 'openai/qwen2.5-0.5b',
     alias: 'pbmp-local',
+    llama: {
+      url: llamaUrl,
+      model: envFirst(env, ['PBMP_LOCAL_MODEL']) || 'openai/qwen2.5-0.5b',
+      alias: 'pbmp-local',
+      runtime: 'llama.cpp',
+    },
+    ollama: {
+      url: ollamaUrl,
+      model: envFirst(env, ['PBMP_OLLAMA_MODEL']) || 'openai/qwen2.5:0.5b',
+      alias: 'pbmp-ollama',
+      runtime: 'ollama',
+    },
   }
 }
 
@@ -32,35 +52,52 @@ function modelsUrl(base) {
   }
 }
 
-export async function inspectLocalModel(env = process.env, fetchImpl = fetch) {
-  const config = localModelConfig(env)
-  const href = modelsUrl(config.url)
-  if (!href) return { ok: false, configured: false, error: 'Local model URL is not valid' }
+async function inspectRuntime(runtime, fetchImpl) {
+  const href = modelsUrl(runtime.url)
+  if (!href) return { ok: false, configured: false, ...runtime, error: 'Local model URL is not valid' }
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 2000)
   try {
     const upstream = await fetchImpl(href, { signal: controller.signal })
     const body = await upstream.json().catch(() => ({}))
     if (!upstream.ok) {
-      return { ok: false, configured: true, url: config.url, alias: config.alias, error: `Local model returned ${upstream.status}` }
+      return { ok: false, configured: true, ...runtime, error: `${runtime.runtime} returned ${upstream.status}` }
     }
     const rows = Array.isArray(body.data) ? body.data : Array.isArray(body.models) ? body.models : []
     const models = rows.map((item) => String(item.id || item.model || item.name || '')).filter(Boolean)
     return {
       ok: models.length > 0,
       configured: true,
-      url: config.url,
-      alias: config.alias,
-      runtime: /11434/.test(config.url) ? 'openai-compatible' : 'openai-compatible',
-      model: config.model || models[0] || '',
+      ...runtime,
+      model: models[0] || runtime.model,
       models,
     }
   } catch (error) {
     if (error?.name === 'AbortError') {
-      return { ok: false, configured: true, url: config.url, alias: config.alias, error: 'Local model timed out' }
+      return { ok: false, configured: true, ...runtime, error: `${runtime.runtime} timed out` }
     }
-    return { ok: false, configured: true, url: config.url, alias: config.alias, error: 'Local model is not running' }
+    return { ok: false, configured: true, ...runtime, error: `${runtime.runtime} is not running` }
   } finally {
     clearTimeout(timer)
+  }
+}
+
+export async function inspectLocalModel(env = process.env, fetchImpl = fetch) {
+  const config = localModelConfig(env)
+  const [llama, ollama] = await Promise.all([
+    inspectRuntime(config.llama, fetchImpl),
+    inspectRuntime(config.ollama, fetchImpl),
+  ])
+  return {
+    ok: Boolean(llama.ok),
+    configured: true,
+    url: llama.url,
+    alias: llama.alias,
+    runtime: llama.runtime,
+    model: llama.model,
+    models: llama.models || [],
+    error: llama.ok ? undefined : llama.error,
+    llama,
+    ollama,
   }
 }

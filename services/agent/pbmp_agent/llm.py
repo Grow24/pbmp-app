@@ -222,6 +222,22 @@ def wants_code_task(message: str) -> bool:
     return (failed_tests and (python_service or propose_fix or "investigate" in text)) or (python_service and propose_fix) or code_work
 
 
+def wants_local_runtime(message: str) -> bool:
+    text = str(message or "").strip().lower()
+    if not text:
+        return False
+    return any(hint in text for hint in (
+        "local model",
+        "pbmp-local",
+        "use llama",
+        "llama.cpp",
+        "llamacpp",
+        "use ollama",
+        "ollama model",
+        "pbmp-ollama",
+    ))
+
+
 def wants_pattern_agent(message: str) -> bool:
     text = str(message or "").strip().lower()
     if not text:
@@ -249,7 +265,7 @@ def wants_pattern_agent(message: str) -> bool:
 
 
 def interpret(message: str, mode: str | None = None) -> IntentionProposal:
-    if wants_browser_task(message) or wants_web_research(message) or wants_code_task(message) or wants_pattern_agent(message):
+    if wants_browser_task(message) or wants_web_research(message) or wants_code_task(message) or wants_pattern_agent(message) or wants_local_runtime(message):
         return IntentionProposal(intention="unsupported")
     selected = mode or llm_mode()
     if selected == "deterministic":
