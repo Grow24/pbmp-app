@@ -1,12 +1,13 @@
 #!/bin/sh
-# llama.cpp starts only after Ollama has downloaded the model and the GGUF is in place.
+# llama.cpp starts only after Ollama has downloaded the model and the GGUF copy is complete.
 set -eu
 
 MODEL_PATH="${LLAMA_MODEL_PATH:-/models/model.gguf}"
+READY="${MODEL_PATH}.ready"
 ALIAS="${PBMP_LLAMA_ALIAS:-qwen2.5-0.5b}"
 
 i=0
-until [ -f "$MODEL_PATH" ]; do
+until [ -f "$READY" ] && [ -s "$MODEL_PATH" ]; do
   i=$((i + 1))
   if [ "$i" -ge 300 ]; then
     echo "GGUF model is not ready at ${MODEL_PATH}"

@@ -5,6 +5,8 @@ set -eu
 MODEL="${PBMP_OLLAMA_PULL:-qwen2.5:0.5b}"
 OLLAMA_DIR="${OLLAMA_MODELS:-/root/.ollama}"
 OUT="${LLAMA_MODEL_PATH:-/models/model.gguf}"
+READY="${OUT}.ready"
+TMP="${OUT}.partial"
 
 echo "Waiting for Ollama to download ${MODEL}"
 i=0
@@ -43,7 +45,10 @@ if [ -z "$found" ]; then
   exit 1
 fi
 
-cp "$found" "$OUT"
+rm -f "$TMP" "$READY"
+cp "$found" "$TMP"
+mv "$TMP" "$OUT"
+touch "$READY"
 echo "Copied GGUF for llama.cpp to ${OUT}"
 
 # Keep the prep container alive so Coolify does not treat a finished job as a crash.

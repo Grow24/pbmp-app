@@ -1,0 +1,4 @@
+FROM ghcr.io/ggml-org/llama.cpp:server
+COPY services/local-models/llama-entrypoint.sh /llama-entrypoint.sh
+RUN chmod +x /llama-entrypoint.sh
+ENTRYPOINT ["/bin/sh", "/llama-entrypoint.sh"]

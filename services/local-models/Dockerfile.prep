@@ -1,0 +1,4 @@
+FROM ollama/ollama:latest
+COPY services/local-models/prepare.sh /prepare.sh
+RUN chmod +x /prepare.sh
+ENTRYPOINT ["/bin/sh", "/prepare.sh"]
