@@ -38,6 +38,8 @@ services/gptr-mcp/.env
 services/gptr-mcp/logs/
 services/browser-use-mcp/.env
 services/browser-use-mcp/logs/
+services/openhands/.env
+services/openhands/logs/
 __pycache__/
 .pytest_cache/
 *.pyc

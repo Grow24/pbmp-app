@@ -7,6 +7,7 @@ from pbmp_agent.llm import (
     proposal_from_catalog,
     proposal_from_selection,
     wants_browser_task,
+    wants_code_task,
     wants_web_research,
 )
 
@@ -110,4 +111,11 @@ def test_browser_task_stays_off_the_stored_agent_path():
     assert wants_browser_task("Open https://example.com and tell me the heading")
     assert not wants_browser_task("Research the latest NVIDIA outlook on the web")
     proposal = interpret("Open https://example.com and tell me the heading", mode="deterministic")
+    assert proposal.intention == "unsupported"
+
+
+def test_code_task_stays_off_the_stored_agent_path():
+    assert wants_code_task("Investigate the failed tests in our Python service and propose a fix")
+    assert not wants_code_task("Research the latest NVIDIA outlook on the web")
+    proposal = interpret("Investigate the failed tests in our Python service and propose a fix", mode="deterministic")
     assert proposal.intention == "unsupported"

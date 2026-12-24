@@ -78,6 +78,7 @@ import { askAgent, inspectAgent } from './agent-client.js'
 import { inspectResearcher, researchTopic, wantsWebResearch } from './research-client.js'
 import { inspectLocalModel } from './local-model.js'
 import { browseWebsite, inspectBrowser, wantsBrowserTask } from './browser-client.js'
+import { inspectOpenHands, runCodeTask, wantsCodeTask } from './openhands-client.js'
 import { wantsStoredKnowledge } from './knowledge-rag.js'
 import { searchKnowledge } from './mcp-records.js'
 import { readChatConfig, readMediaConfig } from './ai-config.js'
@@ -1614,6 +1615,7 @@ export function registerAiRoutes(app) {
       agent: await inspectAgent(),
       researcher: await inspectResearcher(),
       browser: await inspectBrowser(),
+      openhands: await inspectOpenHands(),
       localModel: await inspectLocalModel(),
     })
   })
@@ -4132,6 +4134,26 @@ export function registerAiRoutes(app) {
           message: trimmed,
           imageData: image?.dataUrl,
         })
+        if (wantsCodeTask(trimmed)) {
+          writeEvent(res, { type: 'tool', name: 'run_code_task', status: 'start', detail: 'Calling run_code_task' })
+          const coded = await runCodeTask(trimmed)
+          const report = coded.ok
+            ? String(coded.report || '')
+            : String(coded.error || 'OpenHands is not connected.')
+          mcpNotes.push(`run_code_task returned ${report.length} characters.`)
+          writeEvent(res, { type: 'tool', name: 'run_code_task', status: coded.ok ? 'done' : 'error', detail: report.slice(0, 240) })
+          const codeNote = [
+            '',
+            'OpenHands already ran for this code task. Answer from this result.',
+            'If the result says OpenHands is disconnected, say so.',
+            'Do not say OpenHands is disconnected when this result contains a proposed fix.',
+            'Do not invent a code change that is not in this result.',
+            report.slice(0, 8000) || 'OpenHands returned no report.',
+          ].join('\n')
+          messages[0].content += codeNote
+          const last = messages[messages.length - 1]
+          if (last?.role === 'user' && typeof last.content === 'string') last.content += codeNote
+        }
         if (wantsBrowserTask(trimmed)) {
           writeEvent(res, { type: 'tool', name: 'browse_website', status: 'start', detail: 'Calling browse_website' })
           const browsed = await browseWebsite(trimmed)
@@ -4152,7 +4174,7 @@ export function registerAiRoutes(app) {
           const last = messages[messages.length - 1]
           if (last?.role === 'user' && typeof last.content === 'string') last.content += browserNote
         }
-        if (wantsWebResearch(trimmed) && !wantsBrowserTask(trimmed)) {
+        if (wantsWebResearch(trimmed) && !wantsBrowserTask(trimmed) && !wantsCodeTask(trimmed)) {
           writeEvent(res, { type: 'tool', name: 'research_topic', status: 'start', detail: 'Calling research_topic' })
           const researched = await researchTopic(trimmed)
           const report = researched.ok
@@ -4193,6 +4215,7 @@ export function registerAiRoutes(app) {
             'For a policy or product-manual question, call search_knowledge. Do not invent a policy that is not in that result.',
             'For a web research question, use the GPT Researcher result already attached to this turn. Call research_topic only when that result is missing. If GPT Researcher is not connected, say so. Do not invent web sources. Prefer the newest dated figures in that result.',
             'For a website visit, use the Browser Use result already attached to this turn. Call browse_website only when that result is missing. If Browser Use is not connected, say so. Do not invent page text.',
+            'For a code or failed-test task, use the OpenHands result already attached to this turn. Call run_code_task only when that result is missing. If OpenHands is not connected, say so. Do not invent a code change.',
             'compare_sales_execution runs the approved sales-versus-target workload. run_execution still adds numbers.',
             'Write tools save a row only when confirmed is true. Ask the user first, then call again with confirmed true.',
             ...catalogLines,

@@ -156,6 +156,25 @@ services:
       retries: 12
       start_period: 60s
 
+  pbmp-openhands:
+    build:
+      context: .
+      dockerfile: services/openhands/Dockerfile
+    environment:
+      PBMP_OPENHANDS_PORT: "8020"
+      OH_SESSION_API_KEYS_0: ${OPENHANDS_SESSION_KEY}
+      OH_SECRET_KEY: ${OPENHANDS_SECRET_KEY:-${OPENHANDS_SESSION_KEY}}
+      DO_NOT_TRACK: "1"
+      PYTHONUNBUFFERED: "1"
+    expose:
+      - "8020"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8020/health"]
+      interval: 20s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+
   pbmp-workbench:
     build:
       context: .
@@ -182,6 +201,12 @@ services:
       GPT_RESEARCHER_TIMEOUT_MS: ${GPT_RESEARCHER_TIMEOUT_MS:-90000}
       BROWSER_USE_MCP_URL: ${BROWSER_USE_MCP_URL:-http://pbmp-browser-use:8010/mcp}
       BROWSER_USE_TIMEOUT_MS: ${BROWSER_USE_TIMEOUT_MS:-90000}
+      OPENHANDS_URL: ${OPENHANDS_URL:-http://pbmp-openhands:8020}
+      OPENHANDS_TIMEOUT_MS: ${OPENHANDS_TIMEOUT_MS:-120000}
+      OPENHANDS_SESSION_KEY: ${OPENHANDS_SESSION_KEY:-}
+      OPENHANDS_MODEL: ${OPENHANDS_MODEL:-openai/gpt-4o-mini}
+      OPENHANDS_WORKSPACE: ${OPENHANDS_WORKSPACE:-/workspace/project}
+      OPENHANDS_MAX_ITERATIONS: ${OPENHANDS_MAX_ITERATIONS:-12}
       PBMP_CHANNEL_USER_ID: ${PBMP_CHANNEL_USER_ID:-desktop}
       PBMP_CHANNEL_SOCIETY_ID: ${PBMP_CHANNEL_SOCIETY_ID:-local}
       WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN:-}
@@ -204,6 +229,8 @@ services:
       pbmp-gptr-mcp:
         condition: service_started
       pbmp-browser-use:
+        condition: service_started
+      pbmp-openhands:
         condition: service_started
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]

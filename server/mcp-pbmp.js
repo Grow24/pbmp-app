@@ -34,6 +34,7 @@ import {
 } from './mcp-records.js'
 import { researchTopic } from './research-client.js'
 import { browseWebsite } from './browser-client.js'
+import { runCodeTask } from './openhands-client.js'
 
 const server = new McpServer({ name: 'pbmp-canvas', version: '0.2.0' })
 
@@ -784,6 +785,19 @@ server.registerTool(
     annotations: READ,
   },
   async ({ task }) => run('browse_website', { task }, async () => jsonText(await browseWebsite(task))),
+)
+
+server.registerTool(
+  'run_code_task',
+  {
+    title: 'Run a code task',
+    description: 'Ask the optional OpenHands Agent Server to inspect the sandbox Python service, run tests, and propose a fix. If that server is not connected, say so. Do not invent a code change. Do not read secrets.',
+    inputSchema: {
+      task: z.string().describe('Software task for the sandbox Python service'),
+    },
+    annotations: READ,
+  },
+  async ({ task }) => run('run_code_task', { task }, async () => jsonText(await runCodeTask(task))),
 )
 
 server.registerTool(

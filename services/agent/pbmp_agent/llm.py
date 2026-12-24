@@ -209,8 +209,21 @@ def wants_web_research(message: str) -> bool:
     return "research" in text and not any(word in text for word in ("policy", "manual", "knowledge", "stored"))
 
 
+def wants_code_task(message: str) -> bool:
+    text = str(message or "").strip().lower()
+    if not text:
+        return False
+    if "openhands" in text or "software engineering agent" in text:
+        return True
+    failed_tests = any(hint in text for hint in ("failed test", "failed tests", "failing test", "failing tests", "unit test", "unit tests"))
+    python_service = any(hint in text for hint in ("python service", "python_service", "calc.py"))
+    propose_fix = any(hint in text for hint in ("propose a fix", "fix the bug", "fix the test", "fix the tests", "investigate the failed"))
+    code_work = any(word in text for word in ("debug", "refactor", "patch")) and any(word in text for word in ("code", "function", "service", "test", "python"))
+    return (failed_tests and (python_service or propose_fix or "investigate" in text)) or (python_service and propose_fix) or code_work
+
+
 def interpret(message: str, mode: str | None = None) -> IntentionProposal:
-    if wants_browser_task(message) or wants_web_research(message):
+    if wants_browser_task(message) or wants_web_research(message) or wants_code_task(message):
         return IntentionProposal(intention="unsupported")
     selected = mode or llm_mode()
     if selected == "deterministic":
