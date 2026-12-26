@@ -24,6 +24,7 @@ export function inspectAgentStack({
       local: {
         ollama: 'Downloads the model',
         llama: 'Runs the GGUF',
+        vllm: 'Serves the virtual LLM',
       },
       rules: router?.rules || [],
     },

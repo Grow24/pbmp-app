@@ -76,7 +76,7 @@ import { readWhatsAppToolCall, runWhatsAppToolCall } from './whatsapp-tool.js'
 import { readWhatsAppBacalhau, runWhatsAppBacalhau } from './whatsapp-bacalhau.js'
 import { askAgent, inspectAgent } from './agent-client.js'
 import { inspectResearcher, researchTopic, wantsWebResearch } from './research-client.js'
-import { inspectLocalModel } from './local-model.js'
+import { inspectLocalModel, isPrivateRuntime, localRuntimeForSituation } from './local-model.js'
 import { browseWebsite, inspectBrowser, wantsBrowserTask } from './browser-client.js'
 import { inspectOpenHands, runCodeTask, wantsCodeTask } from './openhands-client.js'
 import { wantsStoredKnowledge } from './knowledge-rag.js'
@@ -4185,12 +4185,11 @@ export function registerAiRoutes(app) {
       pathArgs.routedModel = routed.alias
       pathArgs.situation = routed.situation
       let localRuntimeDown = ''
-      if (routed.situation === 'local' || routed.situation === 'ollama') {
+      if (isPrivateRuntime(routed.situation)) {
         const local = await inspectLocalModel()
-        const runtime = routed.situation === 'ollama' ? local.ollama : local.llama
-        if (!runtime?.ok) {
-          const label = routed.situation === 'ollama' ? 'Ollama' : 'llama.cpp'
-          localRuntimeDown = `${label} is not running, so PBMP did not call a cloud model for this local question.`
+        const chosen = localRuntimeForSituation(routed.situation, local)
+        if (!chosen.runtime?.ok) {
+          localRuntimeDown = `${chosen.label} is not running, so PBMP did not call a cloud model for this local question.`
         }
       }
       if (localRuntimeDown) {
@@ -4203,7 +4202,7 @@ export function registerAiRoutes(app) {
         const mcpNotes = mcpSession.failures.map((item) => `${item.name} did not connect (${item.error}).`)
         infoPath = buildInfoPath({ ...pathArgs, usedRemote: true, mcpNotes })
         writeEvent(res, { type: 'path', path: infoPath })
-        const localChat = routed.situation === 'local' || routed.situation === 'ollama'
+        const localChat = isPrivateRuntime(routed.situation)
         const messages = buildModelMessages({
           history: history.filter((item) => item.id !== assistantId),
           context: { ...context, agentSlug, skillSlug },

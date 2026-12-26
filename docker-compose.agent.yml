@@ -19,10 +19,13 @@ services:
       PBMP_REASONING_MODEL: ${PBMP_REASONING_MODEL:-openai/gpt-4o-mini}
       PBMP_OPENROUTER_MODEL: ${PBMP_OPENROUTER_MODEL:-openrouter/openai/gpt-4o-mini}
       PBMP_OPENROUTER_REASONING_MODEL: ${PBMP_OPENROUTER_REASONING_MODEL:-openrouter/openai/gpt-4o-mini}
-      PBMP_LOCAL_MODEL_URL: ${PBMP_LOCAL_MODEL_URL:-http://pbmp-llama:8080/v1}
+      # Gateway talks to sibling containers. Host .env localhost URLs must not leak in.
+      PBMP_LOCAL_MODEL_URL: http://pbmp-llama:8080/v1
       PBMP_LOCAL_MODEL: ${PBMP_LOCAL_MODEL:-openai/qwen2.5-0.5b}
-      PBMP_OLLAMA_URL: ${PBMP_OLLAMA_URL:-http://pbmp-ollama:11434/v1}
+      PBMP_OLLAMA_URL: http://pbmp-ollama:11434/v1
       PBMP_OLLAMA_MODEL: ${PBMP_OLLAMA_MODEL:-openai/qwen2.5:0.5b}
+      PBMP_VLLM_URL: http://pbmp-vllm:8000/v1
+      PBMP_VLLM_MODEL: ${PBMP_VLLM_MODEL:-openai/qwen2.5-0.5b-vllm}
       PBMP_LOCAL_MODEL_KEY: ${PBMP_LOCAL_MODEL_KEY:-ollama}
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -166,6 +169,8 @@ services:
     command: ["serve"]
     volumes:
       - pbmp-ollama-data:/root/.ollama
+    ports:
+      - "127.0.0.1:11435:11434"
     expose:
       - "11434"
     healthcheck:
@@ -206,6 +211,8 @@ services:
       PBMP_LLAMA_ALIAS: qwen2.5-0.5b
     volumes:
       - pbmp-llama-models:/models
+    ports:
+      - "127.0.0.1:11436:8080"
     expose:
       - "8080"
     depends_on:
@@ -217,6 +224,34 @@ services:
       timeout: 5s
       retries: 30
       start_period: 120s
+
+  pbmp-vllm:
+    build:
+      context: .
+      dockerfile: services/local-models/Dockerfile.vllm
+    environment:
+      PBMP_VLLM_HF_MODEL: ${PBMP_VLLM_HF_MODEL:-Qwen/Qwen2.5-0.5B-Instruct}
+      PBMP_VLLM_SERVED_NAME: ${PBMP_VLLM_SERVED_NAME:-qwen2.5-0.5b-vllm}
+      PBMP_VLLM_MAX_MODEL_LEN: ${PBMP_VLLM_MAX_MODEL_LEN:-2048}
+      PBMP_VLLM_DTYPE: ${PBMP_VLLM_DTYPE:-bfloat16}
+      VLLM_CPU_KVCACHE_SPACE: ${VLLM_CPU_KVCACHE_SPACE:-1}
+    volumes:
+      - pbmp-vllm-data:/root/.cache/huggingface
+    ports:
+      - "127.0.0.1:11437:8000"
+    expose:
+      - "8000"
+    shm_size: "1gb"
+    cap_add:
+      - SYS_NICE
+    security_opt:
+      - seccomp:unconfined
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 20s
+      timeout: 5s
+      retries: 36
+      start_period: 300s
 
   pbmp-openhands:
     build:
@@ -256,9 +291,10 @@ services:
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       PBMP_LLM_PROVIDER: ${PBMP_LLM_PROVIDER:-openai}
-      PBMP_LLAMA_URL: ${PBMP_LLAMA_URL:-http://pbmp-llama:8080/v1}
-      PBMP_LOCAL_MODEL_URL: ${PBMP_LOCAL_MODEL_URL:-http://pbmp-llama:8080/v1}
-      PBMP_OLLAMA_URL: ${PBMP_OLLAMA_URL:-http://pbmp-ollama:11434/v1}
+      PBMP_LLAMA_URL: http://pbmp-llama:8080/v1
+      PBMP_LOCAL_MODEL_URL: http://pbmp-llama:8080/v1
+      PBMP_OLLAMA_URL: http://pbmp-ollama:11434/v1
+      PBMP_VLLM_URL: http://pbmp-vllm:8000/v1
       AI_BASE_URL: ${AI_BASE_URL:-https://api.openai.com/v1}
       AI_API_KEY: ${AI_API_KEY:-${OPENAI_API_KEY:-}}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
@@ -309,3 +345,4 @@ services:
 volumes:
   pbmp-ollama-data:
   pbmp-llama-models:
+  pbmp-vllm-data:

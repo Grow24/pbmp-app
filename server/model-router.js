@@ -19,6 +19,12 @@ export const MODEL_RULES = [
     when: 'The user asks Ollama to answer. Ollama is the downloader and can also serve the model.',
   },
   {
+    situation: 'vllm',
+    alias: 'pbmp-vllm',
+    openrouterAlias: 'pbmp-vllm',
+    when: 'The user asks vLLM to answer. vLLM is the virtual LLM runtime behind LiteLLM.',
+  },
+  {
     situation: 'local',
     alias: 'pbmp-local',
     openrouterAlias: 'pbmp-local',
@@ -68,6 +74,7 @@ export function detectSituation(message, hint = '') {
   const text = String(message || '').trim().toLowerCase()
   if (!text) return 'communication'
   if (/\b(use ollama|ollama model|pbmp-ollama)\b/.test(text)) return 'ollama'
+  if (/\b(use vllm|vllm model|pbmp-vllm|virtual llm|virtual-llm)\b/.test(text)) return 'vllm'
   if (/\b(local model|pbmp-local|use llama|llama\.cpp|llamacpp)\b/.test(text)) return 'local'
   if (/\b(qualify|qualification|sdr|lead|stage history|deal stage|triage|inventory|stock|shortage|reorder|board summary|risk analysis)\b/.test(text)) {
     return 'reasoning'
@@ -87,7 +94,7 @@ export function routeModel({ message = '', situation = '', gateway = '', fallbac
       rule: rule.when,
     }
   }
-  const provider = chosen === 'local' || chosen === 'ollama' ? chosen : preferredProvider(env)
+  const provider = chosen === 'local' || chosen === 'ollama' || chosen === 'vllm' ? chosen : preferredProvider(env)
   const alias = provider === 'openrouter' ? rule.openrouterAlias : rule.alias
   return {
     situation: chosen,
@@ -104,7 +111,7 @@ export function inspectRouter(env = process.env, gateway = '') {
     provider: gateway === 'litellm' ? preferredProvider(env) : 'direct',
     rules: MODEL_RULES.map((rule) => ({
       situation: rule.situation,
-      alias: preferredProvider(env) === 'openrouter' && rule.situation !== 'local' && rule.situation !== 'ollama' ? rule.openrouterAlias : rule.alias,
+      alias: preferredProvider(env) === 'openrouter' && rule.situation !== 'local' && rule.situation !== 'ollama' && rule.situation !== 'vllm' ? rule.openrouterAlias : rule.alias,
       when: rule.when,
     })),
   }

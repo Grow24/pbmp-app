@@ -17,7 +17,7 @@ export function AgentsPane() {
       <div className="mt-3 rounded border border-slate-200 bg-slate-50 px-3 py-2.5 text-[12px] leading-relaxed text-slate-600">
         <p className="font-medium text-slate-800">External agent stack</p>
         <p className="mt-1"><span className="font-medium text-slate-700">Manufacturer:</span> GPT Researcher, Browser Use, and OpenHands each do one specialist job.</p>
-        <p className="mt-1"><span className="font-medium text-slate-700">Aggregator:</span> LiteLLM sits in front of OpenAI, and OpenRouter when that key is set. Situation rules choose the model. Ollama downloads the local model, and llama.cpp runs it.</p>
+        <p className="mt-1"><span className="font-medium text-slate-700">Aggregator:</span> LiteLLM sits in front of OpenAI, and OpenRouter when that key is set. Situation rules choose the model. Ollama downloads the local model, llama.cpp runs it, and vLLM serves the virtual LLM.</p>
         <p className="mt-1"><span className="font-medium text-slate-700">Manager:</span> PBMP Workbench receives the question, picks the agent or tool, and keeps the guardrails. Pattern agents cover SDR, lead drafts, deal stages, ticket triage, and inventory.</p>
       </div>
 

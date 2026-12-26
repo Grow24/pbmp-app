@@ -235,6 +235,11 @@ def wants_local_runtime(message: str) -> bool:
         "use ollama",
         "ollama model",
         "pbmp-ollama",
+        "use vllm",
+        "vllm model",
+        "pbmp-vllm",
+        "virtual llm",
+        "virtual-llm",
     ))
 
 

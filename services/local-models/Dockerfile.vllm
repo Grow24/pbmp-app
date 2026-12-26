@@ -1,0 +1,4 @@
+FROM vllm/vllm-openai-cpu:latest-x86_64
+COPY services/local-models/vllm-entrypoint.sh /vllm-entrypoint.sh
+RUN chmod +x /vllm-entrypoint.sh
+ENTRYPOINT ["/bin/sh", "/vllm-entrypoint.sh"]

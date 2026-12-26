@@ -65,6 +65,18 @@ test('local and Ollama questions stay on their own aliases', () => {
   assert.equal(ollama.alias, 'pbmp-ollama')
 })
 
+test('vLLM questions stay on the virtual LLM alias', () => {
+  const routed = routeModel({
+    message: 'Use vllm and say hello.',
+    gateway: 'litellm',
+    env: { OPENAI_API_KEY: 'openai-key', OPENROUTER_API_KEY: 'or-key', PBMP_LLM_PROVIDER: 'openrouter' },
+  })
+  assert.equal(routed.situation, 'vllm')
+  assert.equal(routed.alias, 'pbmp-vllm')
+  assert.equal(detectSituation('Use the virtual LLM and say hello.'), 'vllm')
+  assert.equal(inspectRouter({ OPENAI_API_KEY: 'openai-key' }, 'litellm').rules.some((rule) => rule.alias === 'pbmp-vllm'), true)
+})
+
 test('direct chat keeps the configured model', () => {
   const routed = routeModel({
     message: 'Qualify the stored leads.',

@@ -1,4 +1,4 @@
-/** Ollama downloads the local model. llama.cpp runs the GGUF behind LiteLLM alias pbmp-local. */
+/** Ollama downloads the local model. llama.cpp runs the GGUF. vLLM serves the virtual LLM alias. */
 
 function envFirst(env, names) {
   for (const key of names) {
@@ -21,6 +21,7 @@ export function localModelConfig(env = process.env) {
     'http://127.0.0.1:11436/v1',
   )
   const ollamaUrl = cleanUrl(envFirst(env, ['PBMP_OLLAMA_URL']), 'http://127.0.0.1:11435/v1')
+  const vllmUrl = cleanUrl(envFirst(env, ['PBMP_VLLM_URL']), 'http://127.0.0.1:11437/v1')
   return {
     url: llamaUrl,
     model: envFirst(env, ['PBMP_LOCAL_MODEL']) || 'openai/qwen2.5-0.5b',
@@ -37,7 +38,24 @@ export function localModelConfig(env = process.env) {
       alias: 'pbmp-ollama',
       runtime: 'ollama',
     },
+    vllm: {
+      url: vllmUrl,
+      model: envFirst(env, ['PBMP_VLLM_MODEL']) || 'openai/qwen2.5-0.5b-vllm',
+      alias: 'pbmp-vllm',
+      runtime: 'vllm',
+    },
   }
+}
+
+export function localRuntimeForSituation(situation, local) {
+  if (situation === 'ollama') return { runtime: local?.ollama, label: 'Ollama' }
+  if (situation === 'vllm') return { runtime: local?.vllm, label: 'vLLM' }
+  if (situation === 'local') return { runtime: local?.llama, label: 'llama.cpp' }
+  return { runtime: null, label: '' }
+}
+
+export function isPrivateRuntime(situation) {
+  return situation === 'local' || situation === 'ollama' || situation === 'vllm'
 }
 
 function modelsUrl(base) {
@@ -84,9 +102,10 @@ async function inspectRuntime(runtime, fetchImpl) {
 
 export async function inspectLocalModel(env = process.env, fetchImpl = fetch) {
   const config = localModelConfig(env)
-  const [llama, ollama] = await Promise.all([
+  const [llama, ollama, vllm] = await Promise.all([
     inspectRuntime(config.llama, fetchImpl),
     inspectRuntime(config.ollama, fetchImpl),
+    inspectRuntime(config.vllm, fetchImpl),
   ])
   return {
     ok: Boolean(llama.ok),
@@ -99,5 +118,6 @@ export async function inspectLocalModel(env = process.env, fetchImpl = fetch) {
     error: llama.ok ? undefined : llama.error,
     llama,
     ollama,
+    vllm,
   }
 }

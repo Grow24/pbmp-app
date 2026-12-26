@@ -134,6 +134,7 @@ def test_pattern_agent_stays_off_the_stored_agent_path():
 def test_local_runtime_stays_off_the_stored_agent_path():
     assert wants_local_runtime("Use the local model and say hello.")
     assert wants_local_runtime("Use ollama and say hello.")
+    assert wants_local_runtime("Use vllm and say hello.")
     assert not wants_local_runtime("list projects")
     proposal = interpret("Use the local model and say hello.", mode="deterministic")
     assert proposal.intention == "unsupported"
