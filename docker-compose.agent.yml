@@ -226,6 +226,7 @@ services:
       start_period: 120s
 
   pbmp-vllm:
+    profiles: ["vllm"]
     build:
       context: .
       dockerfile: services/local-models/Dockerfile.vllm
@@ -234,11 +235,9 @@ services:
       PBMP_VLLM_SERVED_NAME: ${PBMP_VLLM_SERVED_NAME:-qwen2.5-0.5b-vllm}
       PBMP_VLLM_MAX_MODEL_LEN: ${PBMP_VLLM_MAX_MODEL_LEN:-2048}
       PBMP_VLLM_DTYPE: ${PBMP_VLLM_DTYPE:-bfloat16}
-      VLLM_CPU_KVCACHE_SPACE: ${VLLM_CPU_KVCACHE_SPACE:-1}
+      PBMP_VLLM_KV_CACHE_BYTES: ${PBMP_VLLM_KV_CACHE_BYTES:-536870912}
     volumes:
       - pbmp-vllm-data:/root/.cache/huggingface
-    ports:
-      - "127.0.0.1:11437:8000"
     expose:
       - "8000"
     shm_size: "1gb"
@@ -315,6 +314,15 @@ services:
       WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN:-}
       WHATSAPP_TOKEN: ${WHATSAPP_TOKEN:-}
       WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
+      ZOHO_ACCOUNTS_URL: ${ZOHO_ACCOUNTS_URL:-https://accounts.zoho.in}
+      ZOHO_ZIA_QUERY_URL: ${ZOHO_ZIA_QUERY_URL:-}
+      ZOHO_CLIENT_ID: ${ZOHO_CLIENT_ID:-}
+      ZOHO_CLIENT_SECRET: ${ZOHO_CLIENT_SECRET:-}
+      ZOHO_REFRESH_TOKEN: ${ZOHO_REFRESH_TOKEN:-}
+      ZOHO_ZIA_ORG_ID: ${ZOHO_ZIA_ORG_ID:-}
+      ZOHO_ZIA_AGENT_ID: ${ZOHO_ZIA_AGENT_ID:-}
+      ZOHO_ZIA_AGENT_VERSION_ID: ${ZOHO_ZIA_AGENT_VERSION_ID:-}
+      ZOHO_ZIA_AGENT_NAME: ${ZOHO_ZIA_AGENT_NAME:-Deal Analyzer Agent}
       WHATSAPP_INBOX_KEY: ${WHATSAPP_INBOX_KEY:-}
       WHATSAPP_FLOW_ID: ${WHATSAPP_FLOW_ID:-}
       # PBMP → WACRM inbox mirror (inbound webhook copy + outbound reply store)

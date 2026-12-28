@@ -74,6 +74,7 @@ import {
 } from './whatsapp-payment.js'
 import { readWhatsAppToolCall, runWhatsAppToolCall } from './whatsapp-tool.js'
 import { readWhatsAppBacalhau, runWhatsAppBacalhau } from './whatsapp-bacalhau.js'
+import { readWhatsAppZohoDealAnalyzer, runWhatsAppZohoDealAnalyzer, zohoZiaReady } from './zoho-zia-agent.js'
 import { askAgent, inspectAgent } from './agent-client.js'
 import { inspectResearcher, researchTopic, wantsWebResearch } from './research-client.js'
 import { inspectLocalModel, isPrivateRuntime, localRuntimeForSituation } from './local-model.js'
@@ -2150,6 +2151,7 @@ export function registerAiRoutes(app) {
       wacrmForward: {
         configured: shouldForwardWhatsAppWebhook(),
       },
+      zohoDealAnalyzer: zohoZiaReady(),
       lastInbound: lastWhatsAppInbound,
       lastDelivery: lastWhatsAppDelivery,
       lastVoice: lastWhatsAppVoice,
@@ -2983,6 +2985,30 @@ export function registerAiRoutes(app) {
           })
         } catch (error) {
           console.error('WhatsApp inbox could not store the Bacalhau reply', error?.message || error)
+        }
+        if (!sent) keepPending = true
+        rememberWhatsAppMessage(item.id)
+        last = { handled: true, sent, sendError: sendResult.error || null, response }
+        continue
+      }
+      if (!chosen && readWhatsAppZohoDealAnalyzer(question)) {
+        const response = (await runWhatsAppZohoDealAnalyzer(question)) || 'Zoho Deal Analyzer could not run this request just now.'
+        const sendResult = await sendWhatsAppText(item.from, response)
+        const sent = Boolean(sendResult.ok)
+        try {
+          await saveWhatsAppJobReply(pool, item.id, response)
+        } catch (error) {
+          console.error('WhatsApp inbound reply could not be stored', error?.message || error)
+        }
+        try {
+          await saveWhatsAppMessage(pool, {
+            sender,
+            direction: 'out',
+            text: response,
+            sent,
+          })
+        } catch (error) {
+          console.error('WhatsApp inbox could not store the Zoho Deal Analyzer reply', error?.message || error)
         }
         if (!sent) keepPending = true
         rememberWhatsAppMessage(item.id)
@@ -3904,6 +3930,20 @@ export function registerAiRoutes(app) {
         }
         if (!response && readWhatsAppBacalhau(question)) {
           response = (await runWhatsAppBacalhau(question, process.env, { pool, sender })) || 'Bacalhau could not run this request just now.'
+          try {
+            await saveWhatsAppJobReply(pool, item.id, response)
+          } catch (error) {
+            console.error('WhatsApp inbound reply could not be stored', error?.message || error)
+          }
+          const sendResult = await sendWhatsAppText(item.from, response)
+          if (sendResult.ok) {
+            await finishWhatsAppJob(pool, item.id)
+            resumed += 1
+          }
+          continue
+        }
+        if (!response && readWhatsAppZohoDealAnalyzer(question)) {
+          response = (await runWhatsAppZohoDealAnalyzer(question)) || 'Zoho Deal Analyzer could not run this request just now.'
           try {
             await saveWhatsAppJobReply(pool, item.id, response)
           } catch (error) {
