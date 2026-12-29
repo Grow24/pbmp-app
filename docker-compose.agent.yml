@@ -3,8 +3,9 @@
 # pbmp-llm-gateway, pbmp-mcp-server, and pbmp-agent-service stay private.
 # PostgreSQL stores LangGraph checkpoints only. Business data stays in MySQL.
 # MCP is not published on the host. The agent is not published either.
-# Coolify's proxy reaches port 8091 on the container network. A host port
-# mapping makes that proxy return Bad Gateway.
+# Coolify's proxy reaches the workbench on the container network. Host port
+# mappings collide with other apps on the same server and can keep LiteLLM
+# from starting, which then blocks the agent and the workbench.
 # Set OPENAI_API_KEY, LITELLM_MASTER_KEY, PBMP_AGENT_TOKEN, and the DB_* values
 # in Coolify or a private env file. Do not commit those values.
 
@@ -31,8 +32,8 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - ./services/agent/litellm_config.yaml:/app/config.yaml:ro
-    ports:
-      - "127.0.0.1:4000:4000"
+    expose:
+      - "4000"
 
   pbmp-mcp-server:
     build:
@@ -64,13 +65,13 @@ services:
       POSTGRES_USER: pbmp
       POSTGRES_PASSWORD: ${PBMP_CHECKPOINT_PASSWORD:-pbmp}
       POSTGRES_DB: pbmp_agent
-    ports:
-      - "127.0.0.1:5432:5432"
+    expose:
+      - "5432"
 
   pbmp-valkey:
     image: docker.io/valkey/valkey:8
-    ports:
-      - "127.0.0.1:6379:6379"
+    expose:
+      - "6379"
 
   pbmp-otel:
     image: otel/opentelemetry-collector:0.109.0
@@ -169,8 +170,6 @@ services:
     command: ["serve"]
     volumes:
       - pbmp-ollama-data:/root/.ollama
-    ports:
-      - "127.0.0.1:11435:11434"
     expose:
       - "11434"
     healthcheck:
@@ -211,8 +210,6 @@ services:
       PBMP_LLAMA_ALIAS: qwen2.5-0.5b
     volumes:
       - pbmp-llama-models:/models
-    ports:
-      - "127.0.0.1:11436:8080"
     expose:
       - "8080"
     depends_on:
