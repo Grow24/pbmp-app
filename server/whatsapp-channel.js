@@ -172,11 +172,49 @@ export function claimWhatsAppMessage(id, now = Date.now()) {
   return true
 }
 
+export function sanitizeWhatsAppToken(value) {
+  let text = String(value || '').replace(/^\uFEFF/, '').trim()
+  if (
+    (text.startsWith('"') && text.endsWith('"'))
+    || (text.startsWith("'") && text.endsWith("'"))
+  ) {
+    text = text.slice(1, -1).trim()
+  }
+  if (/^bearer\s+/i.test(text)) text = text.replace(/^bearer\s+/i, '').trim()
+  return text.replace(/[\r\n\t]/g, '')
+}
+
+export function sanitizeWhatsAppPhoneNumberId(value) {
+  return String(value || '').replace(/\D/g, '')
+}
+
+export function sanitizeWhatsAppVerifyToken(value) {
+  return String(value || '').replace(/^\uFEFF/, '').trim()
+}
+
+export function whatsAppAccessToken(env = process.env) {
+  return sanitizeWhatsAppToken(env.WHATSAPP_TOKEN)
+}
+
+export function whatsAppPhoneNumberId(env = process.env) {
+  return sanitizeWhatsAppPhoneNumberId(env.WHATSAPP_PHONE_NUMBER_ID)
+}
+
+export function whatsAppGraphVersion(env = process.env) {
+  const version = String(env.WHATSAPP_GRAPH_VERSION || 'v23.0').trim()
+  return /^v\d+\.\d+$/.test(version) ? version : 'v23.0'
+}
+
+export function whatsAppGraphUrl(path, env = process.env) {
+  const suffix = String(path || '').replace(/^\/+/, '')
+  return `https://graph.facebook.com/${whatsAppGraphVersion(env)}/${suffix}`
+}
+
 export function whatsAppReady(env = process.env) {
   const present = {
-    WHATSAPP_VERIFY_TOKEN: Boolean(String(env.WHATSAPP_VERIFY_TOKEN || '').trim()),
-    WHATSAPP_TOKEN: Boolean(String(env.WHATSAPP_TOKEN || '').trim()),
-    WHATSAPP_PHONE_NUMBER_ID: Boolean(String(env.WHATSAPP_PHONE_NUMBER_ID || '').trim()),
+    WHATSAPP_VERIFY_TOKEN: Boolean(sanitizeWhatsAppVerifyToken(env.WHATSAPP_VERIFY_TOKEN)),
+    WHATSAPP_TOKEN: Boolean(whatsAppAccessToken(env)),
+    WHATSAPP_PHONE_NUMBER_ID: Boolean(whatsAppPhoneNumberId(env)),
   }
   return {
     ready: present.WHATSAPP_VERIFY_TOKEN && present.WHATSAPP_TOKEN && present.WHATSAPP_PHONE_NUMBER_ID,
@@ -185,39 +223,170 @@ export function whatsAppReady(env = process.env) {
   }
 }
 
+function graphError(payload) {
+  const err = payload?.error || null
+  if (!err) return null
+  return {
+    code: err.code || null,
+    subcode: err.error_subcode || null,
+    type: err.type || null,
+    message: String(err.message || '').slice(0, 300),
+  }
+}
+
+async function graphRequest(path, token, fetchImpl, env = process.env, options = {}) {
+  const headers = { Authorization: `Bearer ${token}` }
+  if (options.body) headers['Content-Type'] = 'application/json'
+  const response = await fetchImpl(whatsAppGraphUrl(path, env), {
+    method: options.method || 'GET',
+    headers,
+    body: options.body ? JSON.stringify(options.body) : undefined,
+    signal: AbortSignal.timeout(15000),
+  })
+  const payload = await response.json().catch(() => ({}))
+  return { ok: response.ok, status: response.status, payload, error: graphError(payload) }
+}
+
+async function debugWhatsAppToken(token, fetchImpl, env) {
+  try {
+    const result = await graphRequest(
+      `debug_token?input_token=${encodeURIComponent(token)}`,
+      token,
+      fetchImpl,
+      env,
+    )
+    const data = result.payload?.data || {}
+    return {
+      ok: Boolean(result.ok && data.is_valid),
+      type: data.type || null,
+      appId: data.app_id ? String(data.app_id) : null,
+      expiresAt: data.expires_at || 0,
+      scopes: Array.isArray(data.scopes) ? data.scopes.slice(0, 20) : [],
+      error: result.error,
+    }
+  } catch {
+    return { ok: false, type: null, appId: null, expiresAt: 0, scopes: [], error: { code: null, type: 'network', message: 'Token debug failed' } }
+  }
+}
+
+async function discoverWhatsAppPhones(token, fetchImpl, env) {
+  const phones = []
+  const seen = new Set()
+  try {
+    const businesses = await graphRequest('me/businesses?fields=id,name', token, fetchImpl, env)
+    for (const business of businesses.payload?.data || []) {
+      const businessId = String(business?.id || '').trim()
+      if (!businessId) continue
+      for (const edge of ['owned_whatsapp_business_accounts', 'client_whatsapp_business_accounts']) {
+        const accounts = await graphRequest(`${businessId}/${edge}?fields=id,name`, token, fetchImpl, env)
+        for (const account of accounts.payload?.data || []) {
+          const wabaId = String(account?.id || '').trim()
+          if (!wabaId || seen.has(wabaId)) continue
+          seen.add(wabaId)
+          const numbers = await graphRequest(
+            `${wabaId}/phone_numbers?fields=id,display_phone_number,verified_name,status`,
+            token,
+            fetchImpl,
+            env,
+          )
+          for (const number of numbers.payload?.data || []) {
+            phones.push({
+              phoneNumberId: String(number?.id || ''),
+              displayPhoneNumber: number?.display_phone_number || null,
+              verifiedName: number?.verified_name || null,
+              status: number?.status || null,
+              wabaId,
+            })
+          }
+        }
+      }
+    }
+    return {
+      ok: businesses.ok,
+      phones,
+      error: businesses.error,
+    }
+  } catch {
+    return { ok: false, phones, error: { code: null, type: 'network', message: 'Phone discovery failed' } }
+  }
+}
+
+function graphHint(graph, discovered) {
+  if (graph.ok) return null
+  if (graph.error?.code === 190) return 'WhatsApp token is invalid or expired. Generate a new system-user token.'
+  const ids = (discovered?.phones || []).map((row) => row.phoneNumberId).filter(Boolean)
+  if (graph.error?.code === 100 && ids.length && !ids.includes(graph.phoneNumberId)) {
+    return 'Configured phone number ID is not visible to this token. Use one of the discovered phone number IDs.'
+  }
+  if (graph.error?.code === 100 && !ids.length) {
+    return 'Token is valid enough to call Meta, but this system user cannot see the WhatsApp phone number. Assign the WhatsApp account and Messaging account, then generate a new token. An Admin system user is more reliable than an Employee system user.'
+  }
+  return graph.error?.message || 'WhatsApp Graph check failed.'
+}
+
 /** Checks whether WHATSAPP_TOKEN can read WHATSAPP_PHONE_NUMBER_ID. Never returns the token. */
 export async function checkWhatsAppGraph(env = process.env, fetchImpl = fetch) {
-  const token = String(env.WHATSAPP_TOKEN || '').trim()
-  const phoneId = String(env.WHATSAPP_PHONE_NUMBER_ID || '').trim()
+  const token = whatsAppAccessToken(env)
+  const phoneId = whatsAppPhoneNumberId(env)
   if (!token || !phoneId) {
     return { ok: false, status: 0, phoneNumberId: phoneId || null, displayPhoneNumber: null, error: 'missing_token_or_phone_id' }
   }
   try {
-    const upstream = await fetchImpl(
-      `https://graph.facebook.com/v21.0/${encodeURIComponent(phoneId)}?fields=display_phone_number,verified_name`,
-      { headers: { Authorization: `Bearer ${token}` } },
+    const result = await graphRequest(
+      `${encodeURIComponent(phoneId)}?fields=display_phone_number,verified_name,status`,
+      token,
+      fetchImpl,
+      env,
     )
-    const body = await upstream.json().catch(() => ({}))
-    const err = body?.error || null
-    return {
-      ok: upstream.ok,
-      status: upstream.status,
+    const debug = await debugWhatsAppToken(token, fetchImpl, env)
+    const discovered = result.ok ? { ok: true, phones: [], error: null } : await discoverWhatsAppPhones(token, fetchImpl, env)
+    const graph = {
+      ok: result.ok,
+      status: result.status,
       phoneNumberId: phoneId,
-      displayPhoneNumber: body.display_phone_number || null,
-      verifiedName: body.verified_name || null,
-      error: err
-        ? { code: err.code || null, type: err.type || null, message: String(err.message || '').slice(0, 300) }
-        : null,
+      displayPhoneNumber: result.payload?.display_phone_number || null,
+      verifiedName: result.payload?.verified_name || null,
+      phoneStatus: result.payload?.status || null,
+      error: result.error,
+      token: {
+        present: true,
+        length: token.length,
+        looksLikeMetaToken: /^EAA/i.test(token),
+        debug,
+      },
+      discoveredPhones: discovered.phones,
     }
+    graph.hint = graphHint(graph, discovered)
+    return graph
   } catch {
     return { ok: false, status: 0, phoneNumberId: phoneId, displayPhoneNumber: null, error: { code: null, type: 'network', message: 'Graph request failed' } }
   }
 }
 
+export async function ensureWhatsAppAppSubscribed(env = process.env, fetchImpl = fetch) {
+  const token = whatsAppAccessToken(env)
+  const phoneId = whatsAppPhoneNumberId(env)
+  if (!token || !phoneId) return { ok: false, skipped: true, reason: 'missing_token_or_phone_id' }
+  const graph = await checkWhatsAppGraph(env, fetchImpl)
+  const match = (graph.discoveredPhones || []).find((row) => row.phoneNumberId === phoneId)
+  let wabaId = match?.wabaId || ''
+  if (!wabaId && graph.ok) {
+    const discovered = await discoverWhatsAppPhones(token, fetchImpl, env)
+    wabaId = (discovered.phones || []).find((row) => row.phoneNumberId === phoneId)?.wabaId || ''
+  }
+  if (!wabaId) return { ok: false, skipped: true, reason: graph.ok ? 'waba_not_found' : 'graph_not_ready', graphOk: graph.ok }
+  try {
+    const result = await graphRequest(`${wabaId}/subscribed_apps`, token, fetchImpl, env, { method: 'POST' })
+    return { ok: result.ok, wabaId, status: result.status, error: result.error }
+  } catch (error) {
+    return { ok: false, wabaId, error: { code: null, type: 'network', message: String(error?.message || error).slice(0, 200) } }
+  }
+}
+
 export function verifyWhatsAppChallenge(query, env = process.env) {
-  const expected = String(env.WHATSAPP_VERIFY_TOKEN || '')
+  const expected = sanitizeWhatsAppVerifyToken(env.WHATSAPP_VERIFY_TOKEN)
   const mode = String(query['hub.mode'] || '')
-  const token = String(query['hub.verify_token'] || '')
+  const token = sanitizeWhatsAppVerifyToken(query['hub.verify_token'])
   if (mode === 'subscribe' && expected && token === expected) {
     return { ok: true, challenge: String(query['hub.challenge'] ?? '') }
   }

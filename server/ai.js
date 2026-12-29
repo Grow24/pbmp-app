@@ -30,6 +30,9 @@ import {
   readWhatsAppTexts,
   rememberWhatsAppMessage,
   verifyWhatsAppChallenge,
+  whatsAppAccessToken,
+  whatsAppGraphUrl,
+  whatsAppPhoneNumberId,
   whatsAppReady,
 } from './whatsapp-channel.js'
 import { followUpMessages, menuMessages, phraseForChoice, wantsMenu } from './whatsapp-interactive.js'
@@ -2147,6 +2150,7 @@ export function registerAiRoutes(app) {
     const graph = await checkWhatsAppGraph()
     res.json({
       ...ready,
+      sendReady: Boolean(ready.ready && graph.ok),
       graph,
       wacrmForward: {
         configured: shouldForwardWhatsAppWebhook(),
@@ -2166,8 +2170,8 @@ export function registerAiRoutes(app) {
   })
 
   async function sendWhatsAppPayload(to, payload) {
-    const token = String(process.env.WHATSAPP_TOKEN || '').trim()
-    const phoneId = String(process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim()
+    const token = whatsAppAccessToken()
+    const phoneId = whatsAppPhoneNumberId()
     const rawTo = String(to || '').trim()
     const toDigits = rawTo.replace(/[^\d]/g, '')
     const toPhone = toDigits.length >= 8 && toDigits.length <= 15 && !/[A-Za-z]/.test(rawTo) ? toDigits : ''
@@ -2177,7 +2181,7 @@ export function registerAiRoutes(app) {
     }
     let upstream
     try {
-      upstream = await fetch(`https://graph.facebook.com/v21.0/${phoneId}/messages`, {
+      upstream = await fetch(whatsAppGraphUrl(`${phoneId}/messages`), {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${token}`,
@@ -2562,8 +2566,8 @@ export function registerAiRoutes(app) {
   }
 
   async function uploadWhatsAppMedia(bytes, mime = 'image/png', filename = 'chart.png') {
-    const token = String(process.env.WHATSAPP_TOKEN || '').trim()
-    const phoneId = String(process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim()
+    const token = whatsAppAccessToken()
+    const phoneId = whatsAppPhoneNumberId()
     if (!token || !phoneId || !bytes) {
       return { ok: false, id: null, error: { code: null, type: 'config', message: 'missing_token_phone_or_media' } }
     }
@@ -2571,7 +2575,7 @@ export function registerAiRoutes(app) {
     form.set('messaging_product', 'whatsapp')
     form.set('type', mime)
     form.set('file', new Blob([bytes], { type: mime }), filename)
-    const upstream = await fetch(`https://graph.facebook.com/v21.0/${phoneId}/media`, {
+    const upstream = await fetch(whatsAppGraphUrl(`${phoneId}/media`), {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}` },
       body: form,

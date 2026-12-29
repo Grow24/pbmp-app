@@ -7,6 +7,8 @@ import {
   isWhatsAppStatusOnly,
   readWhatsAppStatuses,
   readWhatsAppTexts,
+  sanitizeWhatsAppPhoneNumberId,
+  sanitizeWhatsAppToken,
   whatsAppRecipient,
   rememberWhatsAppMessage,
   verifyWhatsAppChallenge,
@@ -122,6 +124,16 @@ test('readiness names the three missing values and not their contents', () => {
   assert.equal(ready.ready, false)
   assert.deepEqual(ready.missing, ['WHATSAPP_VERIFY_TOKEN', 'WHATSAPP_TOKEN', 'WHATSAPP_PHONE_NUMBER_ID'])
   assert.equal(JSON.stringify(ready).includes('secret-value'), false)
+})
+
+test('token and phone id sanitizers strip quotes, bearer prefixes, and punctuation', () => {
+  assert.equal(sanitizeWhatsAppToken('  "Bearer EAA123"  '), 'EAA123')
+  assert.equal(sanitizeWhatsAppPhoneNumberId(' +1 439-887-903-170137 '), '1439887903170137')
+  assert.equal(whatsAppReady({
+    WHATSAPP_VERIFY_TOKEN: ' desk-token ',
+    WHATSAPP_TOKEN: '"EAA123"',
+    WHATSAPP_PHONE_NUMBER_ID: '1439-8879-03170137',
+  }).ready, true)
 })
 
 test('graph check reports Meta errors without returning the token', async () => {

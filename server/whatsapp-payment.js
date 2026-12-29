@@ -1,6 +1,7 @@
 /** Create a Razorpay payment link for a WhatsApp chat and confirm a successful payment. */
 
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { whatsAppAccessToken, whatsAppGraphUrl, whatsAppPhoneNumberId } from './whatsapp-channel.js'
 
 export const MIN_PAYMENT_PAISE = 9900
 
@@ -443,11 +444,11 @@ export async function fetchPaidPaymentLink(linkId, env = process.env, fetchImpl 
 }
 
 export async function sendWhatsAppPaymentText(to, text, env = process.env, fetchImpl = fetch) {
-  const token = envFirst(env, ['WHATSAPP_TOKEN'])
-  const phoneId = envFirst(env, ['WHATSAPP_PHONE_NUMBER_ID'])
+  const token = whatsAppAccessToken(env)
+  const phoneId = whatsAppPhoneNumberId(env)
   const digits = String(to || '').replace(/[^\d]/g, '')
   if (!token || !phoneId || digits.length < 8) return { ok: false }
-  const response = await fetchImpl(`https://graph.facebook.com/v21.0/${phoneId}/messages`, {
+  const response = await fetchImpl(whatsAppGraphUrl(`${phoneId}/messages`, env), {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token}`,

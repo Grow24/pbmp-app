@@ -1,5 +1,7 @@
 /** Download and describe WhatsApp Cloud API media. Never logs the access token. */
 
+import { whatsAppAccessToken, whatsAppGraphUrl, whatsAppPhoneNumberId } from './whatsapp-channel.js'
+
 const IMAGE_MIMES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp'])
 
 export function isImageMime(mime) {
@@ -95,8 +97,8 @@ async function fetchWhatsAppMediaUrl(url, token, fetchImpl) {
 }
 
 export async function downloadWhatsAppMedia(mediaId, env = process.env, fetchImpl = fetch, extra = {}) {
-  const token = String(env.WHATSAPP_TOKEN || '').trim()
-  const phoneId = String(env.WHATSAPP_PHONE_NUMBER_ID || '').trim()
+  const token = whatsAppAccessToken(env)
+  const phoneId = whatsAppPhoneNumberId(env)
   const id = String(mediaId || '').trim()
   const fallbackUrl = String(extra?.url || '').trim()
   if (!token || (!id && !fallbackUrl)) {
@@ -105,7 +107,7 @@ export async function downloadWhatsAppMedia(mediaId, env = process.env, fetchImp
   try {
     if (id) {
       const query = phoneId ? `?phone_number_id=${encodeURIComponent(phoneId)}` : ''
-      const meta = await fetchImpl(`https://graph.facebook.com/v21.0/${encodeURIComponent(id)}${query}`, {
+      const meta = await fetchImpl(`${whatsAppGraphUrl(encodeURIComponent(id), env)}${query}`, {
         headers: mediaHeaders(token),
         signal: AbortSignal.timeout(20000),
       })

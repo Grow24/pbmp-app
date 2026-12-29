@@ -15,6 +15,7 @@ import { registerWhatsAppPaymentRoutes } from './whatsapp-payment.js'
 import { registerExecutionRoutes } from './execution-manager.js'
 import { registerWorkbenchAuth } from './workbench-auth.js'
 import { ffmpegReady } from './whatsapp-speech.js'
+import { ensureWhatsAppAppSubscribed } from './whatsapp-channel.js'
 
 dotenv.config()
 
@@ -549,6 +550,12 @@ async function start() {
     }
     resumeWhatsAppJobs()
     setInterval(resumeWhatsAppJobs, 20000)
+    ensureWhatsAppAppSubscribed().then((result) => {
+      if (result?.ok) console.log('WhatsApp app subscribed to the business account')
+      else if (!result?.skipped) console.error('WhatsApp app subscription failed', result?.error?.message || result?.reason || result)
+    }).catch((error) => {
+      console.error('WhatsApp app subscription could not run', error?.message || error)
+    })
     const sendDueWhatsAppBackups = () => {
       whatsappRoutes.sendDueWhatsAppBackups().catch((error) => {
         console.error('WhatsApp auto backup could not run', error?.message || error)
