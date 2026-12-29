@@ -16,6 +16,7 @@ import { registerExecutionRoutes } from './execution-manager.js'
 import { registerWorkbenchAuth } from './workbench-auth.js'
 import { ffmpegReady } from './whatsapp-speech.js'
 import { ensureWhatsAppAppSubscribed } from './whatsapp-channel.js'
+import { loadDealDirectory } from './zoho-deal-directory.js'
 
 dotenv.config()
 
@@ -531,6 +532,7 @@ async function start() {
   console.log(`MySQL ${dbConfig.user}@${dbConfig.host}:${dbConfig.port}/${dbConfig.database}`)
   await waitForDb()
   await ensureSchema()
+  await loadDealDirectory(pool)
   await ensureMcpServers()
   await ensureBusinessRecords()
   const seeded = await seedIfEmpty()

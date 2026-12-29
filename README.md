@@ -99,6 +99,21 @@ Rules:
 3. If the UI is empty or shows a MySQL error, check Node **Runtime Logs** for `MySQL user@host:port/database` and connection errors. Confirm both services are in the **same project**.
 4. Open a canvas, use the right-side Conversation panel, and send a message. Without `AI_API_KEY` you should still get a streamed canvas-aware reply. After the first chat, MySQL will have `ai_projects` / `ai_conversations` tables.
 
+## WhatsApp Zoho Deal Analyzer
+
+PBMP can trigger the hired Zoho agent **Deal Insight Miner** from WhatsApp and from the Workbench Agents tab.
+
+WhatsApp number: `+91 93704 81881`
+
+Send one of these:
+
+- `Zoho deal analyzer`
+- `Analyze deal Benton`
+- `Analyze deal King`
+- `Analyze deal 1499248000000550192`
+
+A voice note that transcribes to the same command also works. Optional `WHATSAPP_DEAL_ANALYZER_SENDERS` limits which WhatsApp numbers may run the analyzer.
+
 ## Stack
 
 Vite + React 19 + Express + MySQL 8.

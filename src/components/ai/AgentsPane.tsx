@@ -1,6 +1,7 @@
 import { Bot } from 'lucide-react'
 import { useAi } from '../../context/AiContext'
 import { useWorkbench } from '../../context/WorkbenchContext'
+import { DealAnalyzerCard } from './DealAnalyzerCard'
 
 export function AgentsPane() {
   const { setRightTab } = useWorkbench()
@@ -20,6 +21,8 @@ export function AgentsPane() {
         <p className="mt-1"><span className="font-medium text-slate-700">Aggregator:</span> LiteLLM sits in front of OpenAI, and OpenRouter when that key is set. Situation rules choose the model. Ollama downloads the local model, llama.cpp runs it, and vLLM serves the virtual LLM.</p>
         <p className="mt-1"><span className="font-medium text-slate-700">Manager:</span> PBMP Workbench receives the question, picks the agent or tool, and keeps the guardrails. Pattern agents cover SDR, lead drafts, deal stages, ticket triage, and inventory.</p>
       </div>
+
+      <DealAnalyzerCard />
 
       <div className="mt-3 space-y-2">
         {agents.map((agent) => {

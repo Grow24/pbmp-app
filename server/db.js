@@ -432,6 +432,15 @@ export async function ensureSchema() {
     )
   `)
   await pool.query(`
+    CREATE TABLE IF NOT EXISTS zoho_deal_directory (
+      record_id VARCHAR(32) PRIMARY KEY,
+      deal_name VARCHAR(190) NOT NULL,
+      name_key VARCHAR(190) NOT NULL,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX idx_zoho_deal_name_key (name_key)
+    )
+  `)
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS pbmp_execution_jobs (
       job_id VARCHAR(40) PRIMARY KEY,
       requester VARCHAR(80) NOT NULL,

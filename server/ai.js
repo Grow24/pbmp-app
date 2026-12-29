@@ -77,7 +77,16 @@ import {
 } from './whatsapp-payment.js'
 import { readWhatsAppToolCall, runWhatsAppToolCall } from './whatsapp-tool.js'
 import { readWhatsAppBacalhau, runWhatsAppBacalhau } from './whatsapp-bacalhau.js'
-import { readWhatsAppZohoDealAnalyzer, runWhatsAppZohoDealAnalyzer, zohoZiaReady } from './zoho-zia-agent.js'
+import {
+  analyzeZohoDealSubject,
+  readWhatsAppZohoDealAnalyzer,
+  runWhatsAppZohoDealAnalyzer,
+  whatsAppDealAnalyzerAllowed,
+  whatsAppDealAnalyzerDeniedText,
+  whatsAppDealAnalyzerWaitText,
+  zohoZiaReady,
+} from './zoho-zia-agent.js'
+import { loadDealDirectory } from './zoho-deal-directory.js'
 import { askAgent, inspectAgent } from './agent-client.js'
 import { inspectResearcher, researchTopic, wantsWebResearch } from './research-client.js'
 import { inspectLocalModel, isPrivateRuntime, localRuntimeForSituation } from './local-model.js'
@@ -2155,12 +2164,38 @@ export function registerAiRoutes(app) {
       wacrmForward: {
         configured: shouldForwardWhatsAppWebhook(),
       },
-      zohoDealAnalyzer: zohoZiaReady(),
+      zohoDealAnalyzer: {
+        ...zohoZiaReady(),
+        allowlist: Boolean(String(process.env.WHATSAPP_DEAL_ANALYZER_SENDERS || '').trim()),
+      },
       lastInbound: lastWhatsAppInbound,
       lastDelivery: lastWhatsAppDelivery,
       lastVoice: lastWhatsAppVoice,
       lastTranscriptVoice,
     })
+  })
+
+  app.get('/api/zoho/deal-analyzer', async (_req, res) => {
+    res.json(zohoZiaReady())
+  })
+
+  app.post('/api/zoho/deal-analyzer', async (req, res) => {
+    const subject = String(req.body?.subject || req.body?.deal || '').trim()
+    if (!subject) {
+      return res.status(400).json({ ok: false, error: 'Send a deal name or Deal ID.' })
+    }
+    try {
+      await loadDealDirectory(pool)
+      const result = await analyzeZohoDealSubject(subject, process.env, fetch, pool)
+      res.json({
+        ok: Boolean(result?.ok),
+        response: result?.response || 'Zoho Deal Analyzer could not run this request just now.',
+        recordId: result?.recordId || '',
+        dealName: result?.dealName || '',
+      })
+    } catch (error) {
+      res.status(500).json({ ok: false, error: error?.message || 'Zoho Deal Analyzer could not run.' })
+    }
   })
 
   app.get('/api/channels/whatsapp', (req, res) => {
@@ -2996,7 +3031,16 @@ export function registerAiRoutes(app) {
         continue
       }
       if (!chosen && readWhatsAppZohoDealAnalyzer(question)) {
-        const response = (await runWhatsAppZohoDealAnalyzer(question)) || 'Zoho Deal Analyzer could not run this request just now.'
+        const command = readWhatsAppZohoDealAnalyzer(question)
+        let response = ''
+        if (!whatsAppDealAnalyzerAllowed(item.from)) {
+          response = whatsAppDealAnalyzerDeniedText()
+        } else {
+          if (command?.action === 'analyze') {
+            await sendWhatsAppText(item.from, whatsAppDealAnalyzerWaitText())
+          }
+          response = (await runWhatsAppZohoDealAnalyzer(question, process.env, fetch, pool)) || 'Zoho Deal Analyzer could not run this request just now.'
+        }
         const sendResult = await sendWhatsAppText(item.from, response)
         const sent = Boolean(sendResult.ok)
         try {
@@ -3015,6 +3059,7 @@ export function registerAiRoutes(app) {
           console.error('WhatsApp inbox could not store the Zoho Deal Analyzer reply', error?.message || error)
         }
         if (!sent) keepPending = true
+        noteWhatsAppInbound(item.kind, sent ? 'replied' : 'reply_failed', sent)
         rememberWhatsAppMessage(item.id)
         last = { handled: true, sent, sendError: sendResult.error || null, response }
         continue
@@ -3947,7 +3992,15 @@ export function registerAiRoutes(app) {
           continue
         }
         if (!response && readWhatsAppZohoDealAnalyzer(question)) {
-          response = (await runWhatsAppZohoDealAnalyzer(question)) || 'Zoho Deal Analyzer could not run this request just now.'
+          const command = readWhatsAppZohoDealAnalyzer(question)
+          if (!whatsAppDealAnalyzerAllowed(item.from)) {
+            response = whatsAppDealAnalyzerDeniedText()
+          } else {
+            if (command?.action === 'analyze') {
+              await sendWhatsAppText(item.from, whatsAppDealAnalyzerWaitText())
+            }
+            response = (await runWhatsAppZohoDealAnalyzer(question, process.env, fetch, pool)) || 'Zoho Deal Analyzer could not run this request just now.'
+          }
           try {
             await saveWhatsAppJobReply(pool, item.id, response)
           } catch (error) {

@@ -128,18 +128,18 @@ test('readiness names the three missing values and not their contents', () => {
 
 test('token and phone id sanitizers strip quotes, bearer prefixes, and punctuation', () => {
   assert.equal(sanitizeWhatsAppToken('  "Bearer EAA123"  '), 'EAA123')
-  assert.equal(sanitizeWhatsAppPhoneNumberId(' +1 439-887-903-170137 '), '1439887903170137')
+  assert.equal(sanitizeWhatsAppPhoneNumberId(' +1 433-687-903-170137 '), '1433687903170137')
   assert.equal(whatsAppReady({
     WHATSAPP_VERIFY_TOKEN: ' desk-token ',
     WHATSAPP_TOKEN: '"EAA123"',
-    WHATSAPP_PHONE_NUMBER_ID: '1439-8879-03170137',
+    WHATSAPP_PHONE_NUMBER_ID: '1433-6879-03170137',
   }).ready, true)
 })
 
 test('graph check reports Meta errors without returning the token', async () => {
   const env = {
     WHATSAPP_TOKEN: 'secret-token-value',
-    WHATSAPP_PHONE_NUMBER_ID: '1439887903170137',
+    WHATSAPP_PHONE_NUMBER_ID: '1433687903170137',
   }
   const fakeFetch = async () => ({
     ok: false,
@@ -149,7 +149,7 @@ test('graph check reports Meta errors without returning the token', async () => 
   const graph = await checkWhatsAppGraph(env, fakeFetch)
   assert.equal(graph.ok, false)
   assert.equal(graph.status, 400)
-  assert.equal(graph.phoneNumberId, '1439887903170137')
+  assert.equal(graph.phoneNumberId, '1433687903170137')
   assert.equal(graph.error.code, 100)
   assert.equal(JSON.stringify(graph).includes('secret-token-value'), false)
 })
