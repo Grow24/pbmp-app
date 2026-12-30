@@ -128,6 +128,18 @@ Send one of these:
 
 A voice note that transcribes to the same command also works. Optional `WHATSAPP_SALESFORCE_COACH_SENDERS` limits which WhatsApp numbers may run Opportunity Analyzer.
 
+## WhatsApp named threads
+
+PBMP can continue a named chat on WhatsApp without opening ChatGPT.
+
+Send one of these:
+
+- `Load thread sales plan`
+- `Show thread sales plan`
+- `Release thread sales plan`
+
+A leading number is accepted, for example `29. Load thread sales plan`. Load continues that thread's saved history and prompt. If a PBMP Workbench chat has the same title, Load copies that chat history into the thread. Show prints the stored prompt and recent messages. Release returns WhatsApp to the normal chat.
+
 ## Stack
 
 Vite + React 19 + Express + MySQL 8.

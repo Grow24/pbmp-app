@@ -200,6 +200,36 @@ export async function ensureSchema() {
     )
   `)
   await pool.query(`
+    CREATE TABLE IF NOT EXISTS whatsapp_named_threads (
+      sender VARCHAR(80) NOT NULL,
+      name_key VARCHAR(120) NOT NULL,
+      name VARCHAR(120) NOT NULL,
+      prompt MEDIUMTEXT NOT NULL,
+      source VARCHAR(32) NOT NULL DEFAULT 'whatsapp',
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      PRIMARY KEY (sender, name_key)
+    )
+  `)
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS whatsapp_named_thread_messages (
+      id BIGINT AUTO_INCREMENT PRIMARY KEY,
+      sender VARCHAR(80) NOT NULL,
+      name_key VARCHAR(120) NOT NULL,
+      role VARCHAR(16) NOT NULL,
+      text MEDIUMTEXT NOT NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_whatsapp_named_thread (sender, name_key, id)
+    )
+  `)
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS whatsapp_active_threads (
+      sender VARCHAR(80) PRIMARY KEY,
+      name_key VARCHAR(120) NOT NULL,
+      loaded_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `)
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS whatsapp_outbound_receipts (
       wa_message_id VARCHAR(128) PRIMARY KEY,
       recipient VARCHAR(80) NOT NULL,

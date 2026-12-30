@@ -96,6 +96,15 @@ import {
   whatsAppSalesforceCoachDeniedText,
   whatsAppSalesforceCoachWaitText,
 } from './salesforce-agent.js'
+import {
+  activeWhatsAppNamedThread,
+  listWhatsAppNamedThreadMessages,
+  loadedThreadSystemPrompt,
+  readWhatsAppThreadCommand,
+  recordActiveWhatsAppThreadTurn,
+  runWhatsAppThreadCommand,
+  whatsAppAgentThreadId,
+} from './whatsapp-thread.js'
 import { askAgent, inspectAgent } from './agent-client.js'
 import { inspectResearcher, researchTopic, wantsWebResearch } from './research-client.js'
 import { inspectLocalModel, isPrivateRuntime, localRuntimeForSituation } from './local-model.js'
@@ -1934,12 +1943,15 @@ export function registerAiRoutes(app) {
   })
 
   async function askCommonChat(sender, imageData = '', latestQuestion = '') {
-    const thread = await listWhatsAppThread(pool, sender, 16)
+    const named = await activeWhatsAppNamedThread(pool, sender)
+    const thread = named
+      ? await listWhatsAppNamedThreadMessages(pool, sender, named.name_key, 16)
+      : await listWhatsAppThread(pool, sender, 16)
     const history = thread
       .filter((row) => row.text)
       .slice(-16)
       .map((row) => ({
-        role: row.direction === 'out' ? 'assistant' : 'user',
+        role: named ? row.role : (row.direction === 'out' ? 'assistant' : 'user'),
         content: String(row.text).slice(0, 16000),
       }))
     const latest = String(latestQuestion || '').trim()
@@ -1966,14 +1978,16 @@ export function registerAiRoutes(app) {
       messages: [
         {
           role: 'system',
-          content: [
-            'You are ChatGPT on the common OpenAI account, reached through a PBMP WhatsApp pipe.',
-            'Answer the latest user message. Keep the reply suitable for WhatsApp.',
-            'Write the reply in the order it should be sent.',
-            'When an image belongs in the reply, put that image on its own line as GENERATE_IMAGE: followed by a detailed image prompt.',
-            'You may write text before, between, and after those image lines, and you may include more than one image line.',
-            'Do not invent stored PBMP business figures.',
-          ].join(' '),
+          content: named
+            ? loadedThreadSystemPrompt(named)
+            : [
+              'You are ChatGPT on the common OpenAI account, reached through a PBMP WhatsApp pipe.',
+              'Answer the latest user message. Keep the reply suitable for WhatsApp.',
+              'Write the reply in the order it should be sent.',
+              'When an image belongs in the reply, put that image on its own line as GENERATE_IMAGE: followed by a detailed image prompt.',
+              'You may write text before, between, and after those image lines, and you may include more than one image line.',
+              'Do not invent stored PBMP business figures.',
+            ].join(' '),
         },
         ...history,
       ],
@@ -3345,6 +3359,30 @@ export function registerAiRoutes(app) {
         last = { handled: true, sent, sendError, response }
         continue
       }
+      if (!chosen && readWhatsAppThreadCommand(question)) {
+        let response = 'The thread command could not be completed just now.'
+        try {
+          response = (await runWhatsAppThreadCommand(pool, sender, question)) || response
+        } catch (error) {
+          console.error('WhatsApp thread command failed', error?.message || error)
+        }
+        const sendResult = await sendWhatsAppText(item.from, response)
+        const sent = Boolean(sendResult.ok)
+        try {
+          await saveWhatsAppMessage(pool, {
+            sender,
+            direction: 'out',
+            text: response,
+            sent,
+          })
+        } catch (error) {
+          console.error('WhatsApp inbox could not store the thread reply', error?.message || error)
+        }
+        if (!sent) keepPending = true
+        rememberWhatsAppMessage(item.id)
+        last = { handled: true, sent, sendError: sendResult.error || null, response }
+        continue
+      }
       const connect = !chosen ? readOpenAiConnect(question) : null
       if (connect || (!chosen && wantsOpenAiDisconnect(question))) {
         let response = ''
@@ -3579,10 +3617,13 @@ export function registerAiRoutes(app) {
         continue
       }
       let imageMedia = isWhatsAppImageMedia(item)
+      const loadedThread = item.kind !== 'location' && (question || imageMedia || item.kind === 'document')
+        ? await activeWhatsAppNamedThread(pool, sender)
+        : null
       const piped = item.kind !== 'location' && (question || imageMedia || item.kind === 'document')
         ? await openAiPipeAccount(pool, sender)
         : ''
-      if (piped && (question || imageMedia || item.kind === 'document')) {
+      if ((piped || (loadedThread && aiConfig().configured)) && (question || imageMedia || item.kind === 'document')) {
         let response = ''
         let packet = []
         try {
@@ -3641,6 +3682,13 @@ export function registerAiRoutes(app) {
           })
         } catch (error) {
           console.error('WhatsApp inbox could not store the ChatGPT reply', error?.message || error)
+        }
+        if (loadedThread && response) {
+          try {
+            await recordActiveWhatsAppThreadTurn(pool, sender, question, response)
+          } catch (error) {
+            console.error('WhatsApp thread history could not be stored', error?.message || error)
+          }
         }
         if (!sent) keepPending = true
         noteWhatsAppInbound(item.kind, sent ? 'replied' : 'reply_failed', sent)
@@ -3921,7 +3969,19 @@ export function registerAiRoutes(app) {
         }
         continue
       }
-      const asked = await askAgent(question, `whatsapp:${sender}`, sender)
+      const activeThread = await activeWhatsAppNamedThread(pool, sender)
+      let agentQuestion = question
+      if (activeThread) {
+        const prior = await listWhatsAppNamedThreadMessages(pool, sender, activeThread.name_key, 12)
+        const historyText = prior.map((row) => `${row.role === 'assistant' ? 'PBMP' : 'You'}: ${row.text}`).join('\n')
+        agentQuestion = [
+          `Continue the WhatsApp thread "${activeThread.name}".`,
+          activeThread.prompt ? `Thread prompt: ${activeThread.prompt}` : '',
+          historyText ? `Earlier messages:\n${historyText}` : '',
+          `Latest message: ${question}`,
+        ].filter(Boolean).join('\n')
+      }
+      const asked = await askAgent(agentQuestion, whatsAppAgentThreadId(sender, activeThread), sender)
       if (asked.status !== 200) {
         console.error('WhatsApp agent request failed after Meta ack', {
           status: asked.status,
@@ -3953,6 +4013,13 @@ export function registerAiRoutes(app) {
           })
         } catch (error) {
           console.error('WhatsApp inbox could not store the reply', error?.message || error)
+        }
+        if (activeThread) {
+          try {
+            await recordActiveWhatsAppThreadTurn(pool, sender, question, response)
+          } catch (error) {
+            console.error('WhatsApp thread history could not be stored', error?.message || error)
+          }
         }
       }
       if (body.intention === 'unsupported' || String(response).startsWith('PBMP can answer stored')) {
@@ -4200,10 +4267,25 @@ export function registerAiRoutes(app) {
           }
           continue
         }
+        if (!response && readWhatsAppThreadCommand(question)) {
+          response = (await runWhatsAppThreadCommand(pool, sender, question)) || 'The thread command could not be completed just now.'
+          try {
+            await saveWhatsAppJobReply(pool, item.id, response)
+          } catch (error) {
+            console.error('WhatsApp inbound reply could not be stored', error?.message || error)
+          }
+          const sendResult = await sendWhatsAppText(item.from, response)
+          if (sendResult.ok) {
+            await finishWhatsAppJob(pool, item.id)
+            resumed += 1
+          }
+          continue
+        }
         if (!response) {
           let imageMedia = isWhatsAppImageMedia(item)
+          const loadedThread = await activeWhatsAppNamedThread(pool, sender)
           const piped = await openAiPipeAccount(pool, sender)
-          if (piped && (question || imageMedia || item.kind === 'document')) {
+          if ((piped || (loadedThread && aiConfig().configured)) && (question || imageMedia || item.kind === 'document')) {
             let visionData = ''
             if (item.media?.id && (imageMedia || item.kind === 'document' || item.kind === 'image')) {
               const downloaded = await withTimeout(downloadItemMedia(item), 70000, 'image_download_timeout')
@@ -4223,8 +4305,27 @@ export function registerAiRoutes(app) {
               response = chatGptPacketText(packet) || String(answer?.text || '')
             }
           } else if (question) {
-            const asked = await askAgent(question, `whatsapp:${sender}`, sender)
+            const activeThread = loadedThread || await activeWhatsAppNamedThread(pool, sender)
+            let agentQuestion = question
+            if (activeThread) {
+              const prior = await listWhatsAppNamedThreadMessages(pool, sender, activeThread.name_key, 12)
+              const historyText = prior.map((row) => `${row.role === 'assistant' ? 'PBMP' : 'You'}: ${row.text}`).join('\n')
+              agentQuestion = [
+                `Continue the WhatsApp thread "${activeThread.name}".`,
+                activeThread.prompt ? `Thread prompt: ${activeThread.prompt}` : '',
+                historyText ? `Earlier messages:\n${historyText}` : '',
+                `Latest message: ${question}`,
+              ].filter(Boolean).join('\n')
+            }
+            const asked = await askAgent(agentQuestion, whatsAppAgentThreadId(sender, activeThread), sender)
             response = asked.status === 200 ? String(asked.body?.response || '') : ''
+          }
+          if (response && question && !readWhatsAppThreadCommand(question)) {
+            try {
+              await recordActiveWhatsAppThreadTurn(pool, sender, question, response)
+            } catch (error) {
+              console.error('WhatsApp thread history could not be stored', error?.message || error)
+            }
           }
         }
         if (!response) response = 'PBMP could not answer that message just now. Send it again.'
@@ -4234,7 +4335,8 @@ export function registerAiRoutes(app) {
           console.error('WhatsApp inbound reply could not be stored', error?.message || error)
         }
         const pipedReply = await openAiPipeAccount(pool, sender)
-        const sendResult = pipedReply
+        const loadedReply = await activeWhatsAppNamedThread(pool, sender)
+        const sendResult = (pipedReply || (loadedReply && aiConfig().configured))
           ? await sendChatGptPacket(item.from, withRequestedImage(readChatGptContent(response), question))
           : await sendWhatsAppText(item.from, response)
         if (sendResult.ok) {
