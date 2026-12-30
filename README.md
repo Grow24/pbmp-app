@@ -114,6 +114,20 @@ Send one of these:
 
 A voice note that transcribes to the same command also works. Optional `WHATSAPP_DEAL_ANALYZER_SENDERS` limits which WhatsApp numbers may run the analyzer.
 
+## WhatsApp Salesforce Opportunity Analyzer
+
+PBMP can trigger the activated Salesforce agent **PBMP Opportunity Analyzer** from WhatsApp and from the Workbench Agents tab.
+
+Send one of these:
+
+- `Salesforce opportunity analyzer`
+- `Salesforce sales coach`
+- `Analyze opportunity United Oil Office Portable Generators`
+- `Analyze opportunity GenePoint Standby Generator`
+- `Analyze opportunity` followed by the Opportunity ID
+
+A voice note that transcribes to the same command also works. Optional `WHATSAPP_SALESFORCE_COACH_SENDERS` limits which WhatsApp numbers may run Opportunity Analyzer.
+
 ## Stack
 
 Vite + React 19 + Express + MySQL 8.

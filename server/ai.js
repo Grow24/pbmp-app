@@ -87,6 +87,15 @@ import {
   zohoZiaReady,
 } from './zoho-zia-agent.js'
 import { loadDealDirectory } from './zoho-deal-directory.js'
+import {
+  analyzeSalesforceOpportunitySubject,
+  readWhatsAppSalesforceCoach,
+  runWhatsAppSalesforceCoach,
+  salesforceAgentReady,
+  whatsAppSalesforceCoachAllowed,
+  whatsAppSalesforceCoachDeniedText,
+  whatsAppSalesforceCoachWaitText,
+} from './salesforce-agent.js'
 import { askAgent, inspectAgent } from './agent-client.js'
 import { inspectResearcher, researchTopic, wantsWebResearch } from './research-client.js'
 import { inspectLocalModel, isPrivateRuntime, localRuntimeForSituation } from './local-model.js'
@@ -2168,6 +2177,10 @@ export function registerAiRoutes(app) {
         ...zohoZiaReady(),
         allowlist: Boolean(String(process.env.WHATSAPP_DEAL_ANALYZER_SENDERS || '').trim()),
       },
+      salesforceSalesCoach: {
+        ...salesforceAgentReady(),
+        allowlist: Boolean(String(process.env.WHATSAPP_SALESFORCE_COACH_SENDERS || '').trim()),
+      },
       lastInbound: lastWhatsAppInbound,
       lastDelivery: lastWhatsAppDelivery,
       lastVoice: lastWhatsAppVoice,
@@ -2195,6 +2208,28 @@ export function registerAiRoutes(app) {
       })
     } catch (error) {
       res.status(500).json({ ok: false, error: error?.message || 'Zoho Deal Analyzer could not run.' })
+    }
+  })
+
+  app.get('/api/salesforce/sales-coach', async (_req, res) => {
+    res.json(salesforceAgentReady())
+  })
+
+  app.post('/api/salesforce/sales-coach', async (req, res) => {
+    const subject = String(req.body?.subject || req.body?.opportunity || '').trim()
+    if (!subject) {
+      return res.status(400).json({ ok: false, error: 'Send an opportunity name or Opportunity ID.' })
+    }
+    try {
+      const result = await analyzeSalesforceOpportunitySubject(subject, process.env, fetch)
+      res.json({
+        ok: Boolean(result?.ok),
+        response: result?.response || 'Salesforce Opportunity Analyzer could not run this request just now.',
+        recordId: result?.recordId || '',
+        opportunityName: result?.opportunityName || '',
+      })
+    } catch (error) {
+      res.status(500).json({ ok: false, error: error?.message || 'Salesforce Opportunity Analyzer could not run.' })
     }
   })
 
@@ -3057,6 +3092,40 @@ export function registerAiRoutes(app) {
           })
         } catch (error) {
           console.error('WhatsApp inbox could not store the Zoho Deal Analyzer reply', error?.message || error)
+        }
+        if (!sent) keepPending = true
+        noteWhatsAppInbound(item.kind, sent ? 'replied' : 'reply_failed', sent)
+        rememberWhatsAppMessage(item.id)
+        last = { handled: true, sent, sendError: sendResult.error || null, response }
+        continue
+      }
+      if (!chosen && readWhatsAppSalesforceCoach(question)) {
+        const command = readWhatsAppSalesforceCoach(question)
+        let response = ''
+        if (!whatsAppSalesforceCoachAllowed(item.from)) {
+          response = whatsAppSalesforceCoachDeniedText()
+        } else {
+          if (command?.action === 'analyze') {
+            await sendWhatsAppText(item.from, whatsAppSalesforceCoachWaitText())
+          }
+          response = (await runWhatsAppSalesforceCoach(question, process.env, fetch)) || 'Salesforce Opportunity Analyzer could not run this request just now.'
+        }
+        const sendResult = await sendWhatsAppText(item.from, response)
+        const sent = Boolean(sendResult.ok)
+        try {
+          await saveWhatsAppJobReply(pool, item.id, response)
+        } catch (error) {
+          console.error('WhatsApp inbound reply could not be stored', error?.message || error)
+        }
+        try {
+          await saveWhatsAppMessage(pool, {
+            sender,
+            direction: 'out',
+            text: response,
+            sent,
+          })
+        } catch (error) {
+          console.error('WhatsApp inbox could not store the Salesforce Opportunity Analyzer reply', error?.message || error)
         }
         if (!sent) keepPending = true
         noteWhatsAppInbound(item.kind, sent ? 'replied' : 'reply_failed', sent)
@@ -4000,6 +4069,28 @@ export function registerAiRoutes(app) {
               await sendWhatsAppText(item.from, whatsAppDealAnalyzerWaitText())
             }
             response = (await runWhatsAppZohoDealAnalyzer(question, process.env, fetch, pool)) || 'Zoho Deal Analyzer could not run this request just now.'
+          }
+          try {
+            await saveWhatsAppJobReply(pool, item.id, response)
+          } catch (error) {
+            console.error('WhatsApp inbound reply could not be stored', error?.message || error)
+          }
+          const sendResult = await sendWhatsAppText(item.from, response)
+          if (sendResult.ok) {
+            await finishWhatsAppJob(pool, item.id)
+            resumed += 1
+          }
+          continue
+        }
+        if (!response && readWhatsAppSalesforceCoach(question)) {
+          const command = readWhatsAppSalesforceCoach(question)
+          if (!whatsAppSalesforceCoachAllowed(item.from)) {
+            response = whatsAppSalesforceCoachDeniedText()
+          } else {
+            if (command?.action === 'analyze') {
+              await sendWhatsAppText(item.from, whatsAppSalesforceCoachWaitText())
+            }
+            response = (await runWhatsAppSalesforceCoach(question, process.env, fetch)) || 'Salesforce Opportunity Analyzer could not run this request just now.'
           }
           try {
             await saveWhatsAppJobReply(pool, item.id, response)

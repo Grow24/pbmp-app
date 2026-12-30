@@ -2,6 +2,7 @@ import { Bot } from 'lucide-react'
 import { useAi } from '../../context/AiContext'
 import { useWorkbench } from '../../context/WorkbenchContext'
 import { DealAnalyzerCard } from './DealAnalyzerCard'
+import { SalesforceCoachCard } from './SalesforceCoachCard'
 
 export function AgentsPane() {
   const { setRightTab } = useWorkbench()
@@ -23,6 +24,7 @@ export function AgentsPane() {
       </div>
 
       <DealAnalyzerCard />
+      <SalesforceCoachCard />
 
       <div className="mt-3 space-y-2">
         {agents.map((agent) => {
