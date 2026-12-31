@@ -41,3 +41,36 @@ export function readChatConfig(env = process.env, stored = {}) {
     gateway: 'litellm',
   }
 }
+
+export function litellmHealthUrl(base) {
+  const trimmed = String(base || '').trim().replace(/\/$/, '')
+  if (!trimmed) return ''
+  return `${trimmed.replace(/\/v1$/, '')}/health/liveliness`
+}
+
+export async function inspectLiteLLM(env = process.env, fetchImpl = fetch) {
+  const config = readChatConfig(env)
+  if (config.gateway !== 'litellm') {
+    return { ok: false, configured: false, error: 'LiteLLM is not configured' }
+  }
+  const href = litellmHealthUrl(config.base)
+  if (!href) return { ok: false, configured: true, error: 'LiteLLM URL is not valid' }
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 2500)
+  try {
+    const upstream = await fetchImpl(href, { signal: controller.signal })
+    const text = await upstream.text().catch(() => '')
+    if (!upstream.ok) {
+      return { ok: false, configured: true, url: href, error: `LiteLLM health returned ${upstream.status}` }
+    }
+    return { ok: true, configured: true, url: href, status: text.replace(/"/g, '').slice(0, 80) || 'alive' }
+  } catch (error) {
+    if (error?.name === 'AbortError') {
+      return { ok: false, configured: true, url: href, error: 'LiteLLM timed out' }
+    }
+    const cause = error?.cause?.code || error?.code || error?.message || 'LiteLLM is not reachable'
+    return { ok: false, configured: true, url: href, error: String(cause).slice(0, 120) }
+  } finally {
+    clearTimeout(timer)
+  }
+}

@@ -117,7 +117,7 @@ import { browseWebsite, inspectBrowser, wantsBrowserTask } from './browser-clien
 import { inspectOpenHands, runCodeTask, wantsCodeTask } from './openhands-client.js'
 import { wantsStoredKnowledge } from './knowledge-rag.js'
 import { searchKnowledge } from './mcp-records.js'
-import { readChatConfig, readMediaConfig } from './ai-config.js'
+import { inspectLiteLLM, readChatConfig, readMediaConfig } from './ai-config.js'
 import { inspectRouter, routeModel } from './model-router.js'
 import { inspectAgentStack } from './agent-stack.js'
 import {
@@ -1692,12 +1692,14 @@ export function registerAiRoutes(app) {
     const researcher = await inspectResearcher()
     const browser = await inspectBrowser()
     const openhands = await inspectOpenHands()
+    const litellm = await inspectLiteLLM()
     const router = inspectRouter(process.env, config.gateway)
     res.json({
       configured: config.configured,
       model: config.model,
       provider: config.configured ? config.base : 'local-canvas',
       gateway: config.gateway,
+      litellm,
       agent,
       researcher,
       browser,

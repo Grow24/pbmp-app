@@ -34,6 +34,12 @@ services:
       - ./services/agent/litellm_config.yaml:/app/config.yaml:ro
     expose:
       - "4000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/health/liveliness', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 25s
 
   pbmp-mcp-server:
     build:
