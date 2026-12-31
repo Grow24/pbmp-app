@@ -11,7 +11,9 @@
 
 services:
   pbmp-llm-gateway:
-    image: ghcr.io/berriai/litellm:main-latest
+    build:
+      context: .
+      dockerfile: services/agent/Dockerfile.litellm
     command: ["--config", "/app/config.yaml", "--port", "4000"]
     environment:
       OPENAI_API_KEY: ${OPENAI_API_KEY}
@@ -30,8 +32,6 @@ services:
       PBMP_LOCAL_MODEL_KEY: ${PBMP_LOCAL_MODEL_KEY:-ollama}
     extra_hosts:
       - "host.docker.internal:host-gateway"
-    volumes:
-      - ./services/agent/litellm_config.yaml:/app/config.yaml:ro
     expose:
       - "4000"
     healthcheck:
@@ -80,10 +80,10 @@ services:
       - "6379"
 
   pbmp-otel:
-    image: otel/opentelemetry-collector:0.109.0
+    build:
+      context: .
+      dockerfile: services/agent/Dockerfile.otel
     command: ["--config=/etc/otel/config.yaml"]
-    volumes:
-      - ./services/agent/otel-collector.yaml:/etc/otel/config.yaml:ro
     expose:
       - "4318"
 

@@ -1,0 +1,5 @@
+# Bake the proxy config into the image. Coolify can turn a repository file bind
+# mount into a directory when the git checkout is not preserved, and LiteLLM then
+# exits because /app/config.yaml is a directory.
+FROM ghcr.io/berriai/litellm:main-latest
+COPY services/agent/litellm_config.yaml /app/config.yaml

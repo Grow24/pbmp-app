@@ -1,0 +1,3 @@
+# Bake the collector config into the image so Coolify does not need a file bind mount.
+FROM otel/opentelemetry-collector:0.109.0
+COPY services/agent/otel-collector.yaml /etc/otel/config.yaml
