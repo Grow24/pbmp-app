@@ -17,6 +17,7 @@ import { registerWorkbenchAuth } from './workbench-auth.js'
 import { ffmpegReady } from './whatsapp-speech.js'
 import { ensureWhatsAppAppSubscribed } from './whatsapp-channel.js'
 import { loadDealDirectory } from './zoho-deal-directory.js'
+import { importChatGptExportFile } from './chatgpt-export.js'
 
 dotenv.config()
 
@@ -24,7 +25,7 @@ const app = express()
 app.set('trust proxy', 1)
 app.use(cors())
 app.use(express.json({
-  limit: '12mb',
+  limit: '50mb',
   verify: (req, _res, buf) => {
     // Keep Meta's exact bytes so a WACRM forward can reuse X-Hub-Signature-256.
     const pathName = String(req.originalUrl || req.url || '')
@@ -532,6 +533,12 @@ async function start() {
   console.log(`MySQL ${dbConfig.user}@${dbConfig.host}:${dbConfig.port}/${dbConfig.database}`)
   await waitForDb()
   await ensureSchema()
+  try {
+    const chatgpt = await importChatGptExportFile(pool)
+    if (!chatgpt.skipped) console.log(`ChatGPT export imported ${chatgpt.imported} threads`)
+  } catch (error) {
+    console.error('ChatGPT export could not be imported', error?.message || error)
+  }
   await loadDealDirectory(pool)
   await ensureMcpServers()
   await ensureBusinessRecords()

@@ -140,6 +140,20 @@ Send one of these:
 
 A leading number is accepted, for example `29. Load thread sales plan`. Load continues that thread's saved history and prompt. If a PBMP Workbench chat has the same title, Load copies that chat history into the thread. Show prints the stored prompt and recent messages. Release returns WhatsApp to the normal chat.
 
+ChatGPT.com does not offer a personal API for account history. To continue a chatgpt.com thread such as `AI Provider APIs Overview`, export ChatGPT data, upload `conversations.json` in Workbench Agents, then send `Load thread AI Provider APIs Overview`.
+
+## PBMP Main Agent
+
+Workbench Agents includes **PBMP Main Agent**. It uses LangChain Deep Agents as the harness.
+
+- The Main Agent keeps the conversation and can delegate to travel, booking, accounting, and support specialists.
+- Travel search uses demonstration data. It does not make a live hotel or flight booking.
+- A booking or invoice pauses until you reply `Approve booking` or `Reject booking`.
+- Customer preferences are stored per user. Workbench chat and WhatsApp send travel, holiday, invoice, and support questions to this agent.
+- Stored project questions such as `list projects` still use the existing LangGraph intention path.
+
+Ask from Workbench Agents, Workbench chat, or WhatsApp, for example: `Plan a five-day Goa holiday under ₹1 lakh, and book only after I approve.`
+
 ## Stack
 
 Vite + React 19 + Express + MySQL 8.

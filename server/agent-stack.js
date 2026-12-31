@@ -32,6 +32,7 @@ export function inspectAgentStack({
       role: 'Receives the user request, picks the agent or tool, keeps guardrails, and returns one answer.',
       name: 'PBMP Workbench',
       agentService: Boolean(agent?.ok),
+      harness: 'Deep Agents',
       patternAgents: [
         'Sales Development Representative',
         'Lead Qualification & Follow-Up Draft',

@@ -1,6 +1,8 @@
 import { Bot } from 'lucide-react'
 import { useAi } from '../../context/AiContext'
 import { useWorkbench } from '../../context/WorkbenchContext'
+import { AgentHarnessCard } from './AgentHarnessCard'
+import { ChatGptThreadsCard } from './ChatGptThreadsCard'
 import { DealAnalyzerCard } from './DealAnalyzerCard'
 import { SalesforceCoachCard } from './SalesforceCoachCard'
 
@@ -21,10 +23,13 @@ export function AgentsPane() {
         <p className="mt-1"><span className="font-medium text-slate-700">Manufacturer:</span> GPT Researcher, Browser Use, and OpenHands each do one specialist job.</p>
         <p className="mt-1"><span className="font-medium text-slate-700">Aggregator:</span> LiteLLM sits in front of OpenAI, and OpenRouter when that key is set. Situation rules choose the model. Ollama downloads the local model, llama.cpp runs it, and vLLM serves the virtual LLM.</p>
         <p className="mt-1"><span className="font-medium text-slate-700">Manager:</span> PBMP Workbench receives the question, picks the agent or tool, and keeps the guardrails. Pattern agents cover SDR, lead drafts, deal stages, ticket triage, and inventory.</p>
+        <p className="mt-1"><span className="font-medium text-slate-700">Harness:</span> Deep Agents runs the PBMP Main Agent. It can delegate to travel, booking, accounting, and support specialists. Booking and invoices wait for approval. Stored project questions still use the LangGraph intention path.</p>
       </div>
 
+      <AgentHarnessCard />
       <DealAnalyzerCard />
       <SalesforceCoachCard />
+      <ChatGptThreadsCard />
 
       <div className="mt-3 space-y-2">
         {agents.map((agent) => {

@@ -342,7 +342,7 @@ export function AiProvider({ children }: { children: ReactNode }) {
           const agentResponse = await fetch('/api/ai/intentions', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            signal: AbortSignal.timeout(35000),
+            signal: AbortSignal.timeout(/holiday|travel|trip|itinerary|flight|hotel|goa|book me|booking|invoice|tally|accounting|customer service|support agent|main agent|deep agent|approve booking|reject booking|approve invoice|reject invoice/i.test(quoted) ? 95000 : 35000),
             body: JSON.stringify({
               conversationId: conversation?.id,
               projectId: project.id,

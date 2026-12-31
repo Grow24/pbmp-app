@@ -105,7 +105,12 @@ import {
   runWhatsAppThreadCommand,
   whatsAppAgentThreadId,
 } from './whatsapp-thread.js'
-import { askAgent, inspectAgent } from './agent-client.js'
+import {
+  importChatGptConversations,
+  listImportedChatGptThreads,
+} from './chatgpt-export.js'
+import { askAgent, askHarness, inspectAgent } from './agent-client.js'
+import { wantsHarness } from './agent-harness.js'
 import { inspectResearcher, researchTopic, wantsWebResearch } from './research-client.js'
 import { inspectLocalModel, isPrivateRuntime, localRuntimeForSituation } from './local-model.js'
 import { browseWebsite, inspectBrowser, wantsBrowserTask } from './browser-client.js'
@@ -1849,6 +1854,26 @@ export function registerAiRoutes(app) {
     res.status(201).json(mapProject(rows[0]))
   })
 
+  app.get('/api/chatgpt/threads', async (_req, res) => {
+    const threads = await listImportedChatGptThreads(pool, 40)
+    res.json({
+      ok: true,
+      threads: threads.map((row) => ({
+        id: row.conversation_id,
+        title: row.title,
+      })),
+    })
+  })
+
+  app.post('/api/chatgpt/import', async (req, res) => {
+    try {
+      const result = await importChatGptConversations(pool, req.body)
+      res.json({ ok: true, imported: result.imported, messages: result.messages, titles: result.titles.slice(0, 20) })
+    } catch (error) {
+      res.status(400).json({ ok: false, error: error?.message || 'ChatGPT export could not be imported' })
+    }
+  })
+
   app.get('/api/ai/conversations', async (req, res) => {
     if (req.query.scope === 'all' || req.query.all === '1') {
       return res.json(await listAllConversations(req.query.archived === '1'))
@@ -2088,10 +2113,17 @@ export function registerAiRoutes(app) {
   app.post('/api/ai/intentions', async (req, res) => {
     const message = String(req.body?.message || '').trim()
     if (!message) return res.status(400).json({ error: 'Message is required' })
-    const asked = await askAgent(message, req.body?.conversationId)
-    if (asked.status !== 200) return res.json({ handled: false, error: asked.body?.error || 'PBMP agent service is not available' })
+    const asked = wantsHarness(message)
+      ? await askHarness(message, req.body?.conversationId)
+      : await askAgent(message, req.body?.conversationId)
+    if (asked.status !== 200) {
+      if (wantsHarness(message)) {
+        return res.json({ handled: true, response: asked.body?.error || 'PBMP main agent is not available' })
+      }
+      return res.json({ handled: false, error: asked.body?.error || 'PBMP agent service is not available' })
+    }
     const body = asked.body
-    const handled = body.intention === 'list_projects' || body.intention === 'get_project' || Boolean(body.tool)
+    const handled = wantsHarness(message) || body.intention === 'list_projects' || body.intention === 'get_project' || Boolean(body.tool)
     if (!handled) return res.json({ handled: false })
 
     let convoId = req.body?.conversationId || null
@@ -2204,6 +2236,21 @@ export function registerAiRoutes(app) {
 
   app.get('/api/zoho/deal-analyzer', async (_req, res) => {
     res.json(zohoZiaReady())
+  })
+
+  app.post('/api/agent/harness', async (req, res) => {
+    const message = String(req.body?.message || '').trim()
+    if (!message) return res.status(400).json({ ok: false, error: 'Message is required' })
+    const asked = await askHarness(message, String(req.body?.threadId || 'workbench:harness'), 'desktop')
+    if (asked.status !== 200) {
+      return res.status(asked.status).json({ ok: false, error: asked.body?.error || 'The main agent could not run' })
+    }
+    res.json({
+      ok: true,
+      needs_approval: Boolean(asked.body?.needs_approval),
+      response: asked.body?.response || '',
+      agent_id: asked.body?.agent_id || 'AGT.MAIN',
+    })
   })
 
   app.post('/api/zoho/deal-analyzer', async (req, res) => {
@@ -2430,7 +2477,9 @@ export function registerAiRoutes(app) {
       console.error('WhatsApp wait send to the LLM failed', error?.message || error)
     }
     if (text) {
-      const asked = await askAgent(text, `whatsapp:${sender}`, sender)
+      const asked = wantsHarness(text)
+        ? await askHarness(text, `whatsapp:${sender}`, sender)
+        : await askAgent(text, `whatsapp:${sender}`, sender)
       if (asked.status === 200 && asked.body?.response) {
         await clearWhatsAppWait(pool, sender)
         return { response: String(asked.body.response), packet: null, clear: true }
@@ -3981,7 +4030,9 @@ export function registerAiRoutes(app) {
           `Latest message: ${question}`,
         ].filter(Boolean).join('\n')
       }
-      const asked = await askAgent(agentQuestion, whatsAppAgentThreadId(sender, activeThread), sender)
+      const asked = wantsHarness(question)
+        ? await askHarness(agentQuestion, whatsAppAgentThreadId(sender, activeThread), sender)
+        : await askAgent(agentQuestion, whatsAppAgentThreadId(sender, activeThread), sender)
       if (asked.status !== 200) {
         console.error('WhatsApp agent request failed after Meta ack', {
           status: asked.status,
@@ -4317,7 +4368,9 @@ export function registerAiRoutes(app) {
                 `Latest message: ${question}`,
               ].filter(Boolean).join('\n')
             }
-            const asked = await askAgent(agentQuestion, whatsAppAgentThreadId(sender, activeThread), sender)
+            const asked = wantsHarness(question)
+              ? await askHarness(agentQuestion, whatsAppAgentThreadId(sender, activeThread), sender)
+              : await askAgent(agentQuestion, whatsAppAgentThreadId(sender, activeThread), sender)
             response = asked.status === 200 ? String(asked.body?.response || '') : ''
           }
           if (response && question && !readWhatsAppThreadCommand(question)) {
@@ -4556,7 +4609,26 @@ export function registerAiRoutes(app) {
             report.slice(0, 8000) || 'GPT Researcher returned no report.',
           ].join('\n')
         }
-        if (wantsPatternAgent(trimmed) && !wantsBrowserTask(trimmed) && !wantsCodeTask(trimmed) && !wantsWebResearch(trimmed)) {
+        if (wantsHarness(trimmed)) {
+          writeEvent(res, { type: 'tool', name: 'main_agent', status: 'start', detail: 'Calling main_agent' })
+          const asked = await askHarness(trimmed, convoId, 'desktop')
+          const report = asked.status === 200
+            ? String(asked.body?.response || '')
+            : String(asked.body?.error || 'The PBMP main agent is not connected.')
+          mcpNotes.push(`main_agent returned ${report.length} characters.`)
+          writeEvent(res, { type: 'tool', name: 'main_agent', status: asked.status === 200 ? 'done' : 'error', detail: report.slice(0, 240) })
+          const harnessNote = [
+            '',
+            'The PBMP Main Agent already ran for this question. Answer from this result.',
+            'If a booking or invoice needs approval, ask the customer to reply Approve booking or Reject booking.',
+            'Do not present demonstration travel or booking results as live availability.',
+            report.slice(0, 8000) || 'The main agent returned no reply.',
+          ].join('\n')
+          messages[0].content += harnessNote
+          const last = messages[messages.length - 1]
+          if (last?.role === 'user' && typeof last.content === 'string') last.content += harnessNote
+        }
+        if (wantsPatternAgent(trimmed) && !wantsBrowserTask(trimmed) && !wantsCodeTask(trimmed) && !wantsWebResearch(trimmed) && !wantsHarness(trimmed)) {
           const toolName = patternToolName(trimmed)
           writeEvent(res, { type: 'tool', name: toolName, status: 'start', detail: `Calling ${toolName}` })
           let report = ''

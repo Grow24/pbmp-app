@@ -5,8 +5,9 @@ description = "PBMP intention fulfillment: LangGraph, FastMCP, and a LiteLLM gat
 requires-python = ">=3.12"
 dependencies = [
   "fastmcp==4.2.6",
-  "langgraph==1.2.25",
+  "langgraph==1.3.6",
   "langchain-openai==1.8.6",
+  "deepagents==0.7.58",
   "fastapi==0.165.1",
   "uvicorn==0.55.0",
   "pydantic==2.14.4",

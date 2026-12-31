@@ -230,6 +230,25 @@ export async function ensureSchema() {
     )
   `)
   await pool.query(`
+    CREATE TABLE IF NOT EXISTS chatgpt_imported_conversations (
+      conversation_id VARCHAR(80) PRIMARY KEY,
+      title VARCHAR(240) NOT NULL,
+      title_key VARCHAR(240) NOT NULL,
+      updated_at_unix DOUBLE NULL,
+      imported_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_chatgpt_imported_title (title_key)
+    )
+  `)
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS chatgpt_imported_messages (
+      id BIGINT AUTO_INCREMENT PRIMARY KEY,
+      conversation_id VARCHAR(80) NOT NULL,
+      role VARCHAR(16) NOT NULL,
+      text MEDIUMTEXT NOT NULL,
+      INDEX idx_chatgpt_imported_messages (conversation_id, id)
+    )
+  `)
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS whatsapp_outbound_receipts (
       wa_message_id VARCHAR(128) PRIMARY KEY,
       recipient VARCHAR(80) NOT NULL,

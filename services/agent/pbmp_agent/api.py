@@ -12,8 +12,10 @@ from pbmp_agent import __version__
 from pbmp_agent.definitions import AGENTS, AgentDefinition
 from pbmp_agent.factory import runnable_agents
 from pbmp_agent.graph import run_agent
+from pbmp_agent.harness import run_harness
 from pbmp_agent.llm import llm_mode
 from pbmp_agent.mcp_client import call_registered_tool
+from pbmp_agent.spec import CAPABILITIES, public_specs
 
 def setup_telemetry(application: FastAPI) -> None:
     mode = os.environ.get("PBMP_OTEL", "").strip()
@@ -109,11 +111,26 @@ class IntentionResponse(BaseModel):
     response: str
 
 
+class HarnessRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=16000)
+    user_id: str
+    thread_id: str | None = None
+
+
+class HarnessResponse(BaseModel):
+    ok: bool
+    needs_approval: bool = False
+    response: str
+    agent_id: str | None = None
+    specs: list[dict] = Field(default_factory=list)
+
+
 class HealthResponse(BaseModel):
     service: Literal["pbmp-agent-service"] = "pbmp-agent-service"
     version: str
     llm_mode: str
     agents: list[str]
+    harness: bool = True
 
 
 def _expected_token() -> str:
@@ -187,6 +204,39 @@ async def intentions(
         tool=state.get("tool") or None,
         result=state.get("tool_result") or None,
         response=state.get("response") or "",
+    )
+
+
+@app.get("/harness/specs")
+def harness_specs(authorization: str | None = Header(default=None)) -> dict:
+    require_channel_token(authorization)
+    return {
+        "capabilities": [{"id": item[0], "name": item[1]} for item in CAPABILITIES],
+        "agents": public_specs(),
+    }
+
+
+@app.post("/harness", response_model=HarnessResponse)
+async def harness(
+    body: HarnessRequest,
+    authorization: str | None = Header(default=None),
+) -> HarnessResponse:
+    require_channel_token(authorization)
+    try:
+        result = await run_harness(
+            body.message,
+            body.user_id,
+            body.thread_id or body.user_id,
+            checkpointer=getattr(app.state, "checkpointer", None),
+        )
+    except Exception as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    return HarnessResponse(
+        ok=bool(result.get("ok")),
+        needs_approval=bool(result.get("needs_approval")),
+        response=str(result.get("response") or ""),
+        agent_id=result.get("agent_id"),
+        specs=result.get("specs") or [],
     )
 
 

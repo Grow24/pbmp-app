@@ -449,6 +449,11 @@ def test_channel_token_is_required(monkeypatch):
     assert "AGT.004" in health.json()["agents"]
     denied = client.post("/intentions", json={"message": "list projects", "user_id": "user-1", "society_id": "soc-1"})
     assert denied.status_code == 401
+    denied_harness = client.post("/harness", json={"message": "Plan a Goa holiday", "user_id": "user-1"})
+    assert denied_harness.status_code == 401
+    specs = client.get("/harness/specs", headers={"Authorization": "Bearer test-channel-token"})
+    assert specs.status_code == 200
+    assert len(specs.json()["capabilities"]) == 12
     allowed = client.post(
         "/intentions",
         headers={"Authorization": "Bearer test-channel-token"},
