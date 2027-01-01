@@ -1,6 +1,6 @@
 FROM node:20-alpine
 
-RUN apk add --no-cache python3 py3-pip php openjdk21-jdk ffmpeg \
+RUN apk add --no-cache python3 py3-pip py3-pillow font-dejavu php openjdk21-jdk ffmpeg \
  && ln -sf "$(command -v python3)" /usr/local/bin/python3 \
  && ln -sf "$(command -v php || command -v php84 || command -v php83)" /usr/local/bin/php \
  && ln -sf /usr/lib/jvm/java-21-openjdk/bin/java /usr/local/bin/java \

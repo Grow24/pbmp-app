@@ -3,6 +3,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { chatgptAssetId, sniffImageMime } from './chatgpt-visual.js'
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -26,11 +27,45 @@ function partText(part) {
   return ''
 }
 
+export function chatgptMessageParts(content) {
+  if (!content || typeof content !== 'object') return []
+  const parts = []
+  if (typeof content.text === 'string' && content.text.trim() && !Array.isArray(content.parts)) {
+    parts.push({ type: 'text', text: content.text.trim() })
+    return parts
+  }
+  for (const part of Array.isArray(content.parts) ? content.parts : []) {
+    if (typeof part === 'string' && part.trim()) {
+      parts.push({ type: 'text', text: part.trim() })
+      continue
+    }
+    if (part && typeof part === 'object' && part.content_type === 'image_asset_pointer') {
+      const assetId = chatgptAssetId(part.asset_pointer)
+      if (assetId) {
+        parts.push({
+          type: 'image',
+          assetId,
+          width: Number(part.width) || null,
+          height: Number(part.height) || null,
+        })
+      }
+      continue
+    }
+    const text = partText(part).trim()
+    if (text) parts.push({ type: 'text', text })
+  }
+  if (!parts.length && typeof content.text === 'string' && content.text.trim()) {
+    parts.push({ type: 'text', text: content.text.trim() })
+  }
+  return parts
+}
+
 export function chatgptMessageText(content) {
-  if (!content || typeof content !== 'object') return ''
-  if (typeof content.text === 'string' && content.text.trim()) return content.text.trim()
-  const parts = Array.isArray(content.parts) ? content.parts : []
-  return parts.map(partText).filter((text) => String(text || '').trim()).join('\n\n').trim()
+  return chatgptMessageParts(content)
+    .filter((part) => part.type === 'text')
+    .map((part) => part.text)
+    .join('\n\n')
+    .trim()
 }
 
 function hiddenMessage(message) {
@@ -54,9 +89,10 @@ export function visibleChatGptMessages(conversation) {
     if (!message || hiddenMessage(message)) continue
     const role = message?.author?.role
     if (role !== 'user' && role !== 'assistant') continue
+    const parts = chatgptMessageParts(message.content)
     const text = chatgptMessageText(message.content)
-    if (!text) continue
-    messages.push({ role, text })
+    if (!text && !parts.some((part) => part.type === 'image')) continue
+    messages.push({ role, text, parts })
   }
   return messages
 }
@@ -104,9 +140,9 @@ export async function importChatGptConversations(pool, payload) {
     await pool.query('DELETE FROM chatgpt_imported_messages WHERE conversation_id = ?', [conversation.conversationId])
     for (const message of conversation.messages) {
       await pool.query(
-        `INSERT INTO chatgpt_imported_messages (conversation_id, role, text)
-         VALUES (?, ?, ?)`,
-        [conversation.conversationId, message.role, message.text],
+        `INSERT INTO chatgpt_imported_messages (conversation_id, role, text, parts_json)
+         VALUES (?, ?, ?, ?)`,
+        [conversation.conversationId, message.role, message.text, JSON.stringify(message.parts || [])],
       )
       messages += 1
     }
@@ -138,18 +174,77 @@ export async function countImportedChatGptThreads(pool) {
   return Number(rows[0]?.n || 0)
 }
 
+function parseParts(value, fallbackText) {
+  if (Array.isArray(value)) return value
+  if (typeof value === 'string' && value.trim()) {
+    try {
+      const parsed = JSON.parse(value)
+      if (Array.isArray(parsed)) return parsed
+    } catch {
+      // Keep the stored text when parts were not saved yet.
+    }
+  }
+  return fallbackText ? [{ type: 'text', text: fallbackText }] : []
+}
+
 async function messagesForConversation(pool, conversationId) {
   const [rows] = await pool.query(
-    `SELECT role, text
+    `SELECT role, text, parts_json
      FROM chatgpt_imported_messages
      WHERE conversation_id = ?
      ORDER BY id ASC`,
     [conversationId],
   )
-  return rows.map((row) => ({
-    role: row.role === 'assistant' ? 'assistant' : 'user',
-    text: String(row.text || ''),
-  }))
+  return rows.map((row) => {
+    const text = String(row.text || '')
+    return {
+      role: row.role === 'assistant' ? 'assistant' : 'user',
+      text,
+      parts: parseParts(row.parts_json, text),
+    }
+  })
+}
+
+export async function importChatGptAsset(pool, asset) {
+  const assetId = chatgptAssetId(asset?.assetId || asset?.asset_id)
+  const bytes = Buffer.isBuffer(asset?.bytes)
+    ? asset.bytes
+    : Buffer.from(String(asset?.data || ''), asset?.encoding === 'base64' ? 'base64' : 'base64')
+  if (!assetId || !bytes.length) {
+    throw new Error('ChatGPT image asset is missing.')
+  }
+  const mime = String(asset?.mime || sniffImageMime(bytes) || 'application/octet-stream').slice(0, 80)
+  const filename = String(asset?.filename || `${assetId}.dat`).slice(0, 240)
+  await pool.query(
+    `INSERT INTO chatgpt_imported_assets (asset_id, mime, filename, bytes)
+     VALUES (?, ?, ?, ?)
+     ON DUPLICATE KEY UPDATE
+       mime = VALUES(mime),
+       filename = VALUES(filename),
+       bytes = VALUES(bytes),
+       imported_at = CURRENT_TIMESTAMP`,
+    [assetId, mime, filename, bytes],
+  )
+  return { assetId, mime, bytes: bytes.length }
+}
+
+export async function loadChatGptAsset(pool, assetId) {
+  const id = chatgptAssetId(assetId)
+  if (!id) return null
+  const [rows] = await pool.query(
+    `SELECT asset_id, mime, filename, bytes
+     FROM chatgpt_imported_assets
+     WHERE asset_id = ?
+     LIMIT 1`,
+    [id],
+  )
+  if (!rows[0]) return null
+  return {
+    assetId: rows[0].asset_id,
+    mime: rows[0].mime,
+    filename: rows[0].filename,
+    bytes: Buffer.from(rows[0].bytes || []),
+  }
 }
 
 export async function findImportedChatGptThread(pool, name) {

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  chatgptMessageParts,
   chatgptTitleKey,
   readChatGptExport,
   visibleChatGptMessages,
@@ -91,4 +92,37 @@ test('ChatGPT export keeps a long opening message in full', () => {
   assert.equal(visible.length, 1)
   assert.equal(visible[0].text, opening)
   assert.equal(visible[0].text.length > 8000, true)
+})
+
+test('ChatGPT export keeps uploaded images with the opening prompt', () => {
+  const parts = chatgptMessageParts({
+    content_type: 'multimodal_text',
+    parts: [
+      { content_type: 'image_asset_pointer', asset_pointer: 'sediment://file_0000000052e4821187dff9d8dd76d08a', width: 632, height: 629 },
+      'Here, we will understand the APIs from the main AI model providers.',
+    ],
+  })
+  assert.equal(parts[0].type, 'image')
+  assert.equal(parts[0].assetId, 'file_0000000052e4821187dff9d8dd76d08a')
+  assert.equal(parts[1].text.startsWith('Here, we will understand the APIs'), true)
+  const visible = visibleChatGptMessages({
+    current_node: 'a',
+    mapping: {
+      a: {
+        id: 'a',
+        parent: null,
+        message: {
+          author: { role: 'user' },
+          content: {
+            content_type: 'multimodal_text',
+            parts: [
+              { content_type: 'image_asset_pointer', asset_pointer: 'sediment://file_abc' },
+              'Here, we will understand the APIs from the main AI model providers.',
+            ],
+          },
+        },
+      },
+    },
+  })
+  assert.equal(visible[0].parts[0].type, 'image')
 })

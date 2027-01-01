@@ -140,7 +140,7 @@ Send one of these:
 
 A leading number is accepted, for example `29. Load thread sales plan`. Load continues that thread's saved history and prompt. If a PBMP Workbench chat has the same title, Load copies that chat history into the thread. Show and Load print the stored prompt and the thread history from the first message. A long thread is sent as several WhatsApp messages. Release returns WhatsApp to the normal chat.
 
-ChatGPT.com does not offer a personal API for account history. To continue a chatgpt.com thread such as `AI Provider APIs Overview`, export ChatGPT data, upload `conversations.json` in Workbench Agents, then send `Load thread AI Provider APIs Overview`.
+ChatGPT.com does not offer a personal API for account history. To continue a chatgpt.com thread such as `AI Provider APIs Overview`, export ChatGPT data, upload `conversations.json` in Workbench Agents, then send `Load thread AI Provider APIs Overview`. Load sends the thread from the first prompt, including uploaded images, card diagrams, and tables.
 
 ## PBMP Main Agent
 

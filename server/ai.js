@@ -107,6 +107,7 @@ import {
   whatsAppAgentThreadId,
 } from './whatsapp-thread.js'
 import {
+  importChatGptAsset,
   importChatGptConversations,
   listImportedChatGptThreads,
 } from './chatgpt-export.js'
@@ -1877,6 +1878,15 @@ export function registerAiRoutes(app) {
     }
   })
 
+  app.post('/api/chatgpt/asset', async (req, res) => {
+    try {
+      const result = await importChatGptAsset(pool, req.body || {})
+      res.json({ ok: true, assetId: result.assetId, mime: result.mime, bytes: result.bytes })
+    } catch (error) {
+      res.status(400).json({ ok: false, error: error?.message || 'ChatGPT image could not be imported' })
+    }
+  })
+
   app.get('/api/ai/conversations', async (req, res) => {
     if (req.query.scope === 'all' || req.query.all === '1') {
       return res.json(await listAllConversations(req.query.archived === '1'))
@@ -2706,19 +2716,68 @@ export function registerAiRoutes(app) {
     return chunks.map((chunk, index) => `Part ${index + 1}/${chunks.length}\n${chunk}`)
   }
 
-  async function sendWhatsAppThreadReply(to, text) {
-    const chunks = whatsAppThreadReplyChunks(text)
-    let sent = chunks.length > 0
-    let sendError = null
-    for (const [index, chunk] of chunks.entries()) {
-      const result = await sendWhatsAppText(to, chunk)
-      sent = sent && Boolean(result.ok)
-      sendError = sendError || result.error || null
-      if (!result.ok) break
-      if (index < chunks.length - 1) {
-        await new Promise((resolve) => setTimeout(resolve, 250))
+  function threadReplyText(response) {
+    if (response && typeof response === 'object') return String(response.text || '')
+    return String(response || '')
+  }
+
+  async function sendWhatsAppThreadReply(to, response) {
+    const parts = Array.isArray(response?.parts) ? response.parts : null
+    if (!parts) {
+      const chunks = whatsAppThreadReplyChunks(threadReplyText(response))
+      let sent = chunks.length > 0
+      let sendError = null
+      for (const [index, chunk] of chunks.entries()) {
+        const result = await sendWhatsAppText(to, chunk)
+        sent = sent && Boolean(result.ok)
+        sendError = sendError || result.error || null
+        if (!result.ok) break
+        if (index < chunks.length - 1) {
+          await new Promise((resolve) => setTimeout(resolve, 250))
+        }
       }
+      return { ok: sent, error: sendError }
     }
+
+    let sent = parts.length > 0
+    let sendError = null
+    let pending = []
+    const pause = () => new Promise((resolve) => setTimeout(resolve, 250))
+    const flushText = async () => {
+      const text = pending.join('\n\n').trim()
+      pending = []
+      if (!text) return true
+      const chunks = whatsAppThreadReplyChunks(text)
+      for (const [index, chunk] of chunks.entries()) {
+        const result = await sendWhatsAppText(to, chunk)
+        sent = sent && Boolean(result.ok)
+        sendError = sendError || result.error || null
+        if (!result.ok) return false
+        if (index < chunks.length - 1) await pause()
+      }
+      return true
+    }
+
+    for (const part of parts) {
+      if (part?.type === 'image' && part.bytes?.length) {
+        if (!await flushText()) break
+        const mime = part.mime === 'image/jpeg' ? 'image/jpeg' : 'image/png'
+        const uploaded = await uploadWhatsAppImage(part.bytes, mime, mime === 'image/jpeg' ? 'chatgpt.jpg' : 'chatgpt.png')
+        const imageResult = uploaded.ok
+          ? await sendWhatsAppPayload(to, {
+            type: 'image',
+            image: { id: uploaded.id, ...(part.caption ? { caption: String(part.caption).slice(0, 1024) } : {}) },
+          })
+          : uploaded
+        sent = sent && Boolean(imageResult.ok)
+        sendError = sendError || imageResult.error || null
+        if (!imageResult.ok) break
+        await pause()
+        continue
+      }
+      if (part?.text) pending.push(String(part.text))
+    }
+    if (sent) await flushText()
     return { ok: sent, error: sendError }
   }
 
@@ -3445,7 +3504,7 @@ export function registerAiRoutes(app) {
           await saveWhatsAppMessage(pool, {
             sender,
             direction: 'out',
-            text: response,
+            text: threadReplyText(response),
             sent,
           })
         } catch (error) {
@@ -4345,7 +4404,7 @@ export function registerAiRoutes(app) {
         if (!response && readWhatsAppThreadCommand(question)) {
           response = (await runWhatsAppThreadCommand(pool, sender, question)) || 'The thread command could not be completed just now.'
           try {
-            await saveWhatsAppJobReply(pool, item.id, response)
+            await saveWhatsAppJobReply(pool, item.id, threadReplyText(response))
           } catch (error) {
             console.error('WhatsApp inbound reply could not be stored', error?.message || error)
           }

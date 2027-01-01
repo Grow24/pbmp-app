@@ -245,6 +245,7 @@ export async function ensureSchema() {
       conversation_id VARCHAR(80) NOT NULL,
       role VARCHAR(16) NOT NULL,
       text MEDIUMTEXT NOT NULL,
+      parts_json MEDIUMTEXT NULL,
       INDEX idx_chatgpt_imported_messages (conversation_id, id)
     )
   `)
@@ -379,6 +380,17 @@ export async function ensureSchema() {
   await addColumn('ai_conversations', 'agent_slug', "agent_slug VARCHAR(64) NOT NULL DEFAULT 'general'")
   await addColumn('ai_messages', 'trace_json', 'trace_json JSON NULL')
   await addColumn('whatsapp_inbound_jobs', 'reply_text', 'reply_text MEDIUMTEXT NULL')
+  await addColumn('chatgpt_imported_messages', 'parts_json', 'parts_json MEDIUMTEXT NULL')
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS chatgpt_imported_assets (
+      asset_id VARCHAR(80) PRIMARY KEY,
+      mime VARCHAR(80) NOT NULL,
+      filename VARCHAR(240) NOT NULL DEFAULT '',
+      bytes LONGBLOB NOT NULL,
+      imported_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `)
 
   await pool.query(`
     CREATE TABLE IF NOT EXISTS ai_skills (

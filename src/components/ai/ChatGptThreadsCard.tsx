@@ -52,7 +52,7 @@ export function ChatGptThreadsCard() {
       <p className="text-[12px] font-medium text-slate-800">ChatGPT account threads</p>
       <p className="mt-1 text-[12px] leading-relaxed text-slate-600">
         ChatGPT does not give PBMP a live login to chatgpt.com history. Export your ChatGPT data, then upload
-        {' '}<span className="font-medium text-slate-700">conversations.json</span>. After that, WhatsApp can load a thread by the same title, for example Load thread AI Provider APIs Overview.
+        {' '}<span className="font-medium text-slate-700">conversations.json</span>. After that, WhatsApp can load a thread by the same title, for example Load thread AI Provider APIs Overview. Images from the export zip are sent with that thread after they are imported.
       </p>
       <label className="mt-2 flex h-8 cursor-pointer items-center rounded border border-slate-200 px-2 text-[12px] text-slate-700">
         <input
