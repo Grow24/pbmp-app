@@ -72,3 +72,23 @@ test('ChatGPT export keeps the visible branch for a titled thread', () => {
   assert.equal(chatgptTitleKey('  AI Provider APIs Overview '), 'ai provider apis overview')
   assert.equal(conversation.messages.length, 3)
 })
+
+test('ChatGPT export keeps a long opening message in full', () => {
+  const opening = `Here, we will understand the APIs. ${'detail '.repeat(2000)}`.trim()
+  const visible = visibleChatGptMessages({
+    current_node: 'a',
+    mapping: {
+      a: {
+        id: 'a',
+        parent: null,
+        message: {
+          author: { role: 'user' },
+          content: { content_type: 'text', parts: [opening] },
+        },
+      },
+    },
+  })
+  assert.equal(visible.length, 1)
+  assert.equal(visible[0].text, opening)
+  assert.equal(visible[0].text.length > 8000, true)
+})

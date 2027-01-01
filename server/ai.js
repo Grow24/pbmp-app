@@ -98,11 +98,12 @@ import {
 } from './salesforce-agent.js'
 import {
   activeWhatsAppNamedThread,
-  listWhatsAppNamedThreadMessages,
+  listAllWhatsAppNamedThreadMessages,
   loadedThreadSystemPrompt,
   readWhatsAppThreadCommand,
   recordActiveWhatsAppThreadTurn,
   runWhatsAppThreadCommand,
+  threadHistoryWindow,
   whatsAppAgentThreadId,
 } from './whatsapp-thread.js'
 import {
@@ -1972,11 +1973,10 @@ export function registerAiRoutes(app) {
   async function askCommonChat(sender, imageData = '', latestQuestion = '') {
     const named = await activeWhatsAppNamedThread(pool, sender)
     const thread = named
-      ? await listWhatsAppNamedThreadMessages(pool, sender, named.name_key, 16)
+      ? threadHistoryWindow(await listAllWhatsAppNamedThreadMessages(pool, sender, named.name_key))
       : await listWhatsAppThread(pool, sender, 16)
     const history = thread
       .filter((row) => row.text)
-      .slice(-16)
       .map((row) => ({
         role: named ? row.role : (row.direction === 'out' ? 'assistant' : 'user'),
         content: String(row.text).slice(0, 16000),
@@ -2700,6 +2700,28 @@ export function registerAiRoutes(app) {
     })
   }
 
+  function whatsAppThreadReplyChunks(text) {
+    const chunks = splitChatGptText(text, 3900)
+    if (chunks.length <= 1) return chunks
+    return chunks.map((chunk, index) => `Part ${index + 1}/${chunks.length}\n${chunk}`)
+  }
+
+  async function sendWhatsAppThreadReply(to, text) {
+    const chunks = whatsAppThreadReplyChunks(text)
+    let sent = chunks.length > 0
+    let sendError = null
+    for (const [index, chunk] of chunks.entries()) {
+      const result = await sendWhatsAppText(to, chunk)
+      sent = sent && Boolean(result.ok)
+      sendError = sendError || result.error || null
+      if (!result.ok) break
+      if (index < chunks.length - 1) {
+        await new Promise((resolve) => setTimeout(resolve, 250))
+      }
+    }
+    return { ok: sent, error: sendError }
+  }
+
   async function uploadWhatsAppMedia(bytes, mime = 'image/png', filename = 'chart.png') {
     const token = whatsAppAccessToken()
     const phoneId = whatsAppPhoneNumberId()
@@ -3417,7 +3439,7 @@ export function registerAiRoutes(app) {
         } catch (error) {
           console.error('WhatsApp thread command failed', error?.message || error)
         }
-        const sendResult = await sendWhatsAppText(item.from, response)
+        const sendResult = await sendWhatsAppThreadReply(item.from, response)
         const sent = Boolean(sendResult.ok)
         try {
           await saveWhatsAppMessage(pool, {
@@ -4023,7 +4045,7 @@ export function registerAiRoutes(app) {
       const activeThread = await activeWhatsAppNamedThread(pool, sender)
       let agentQuestion = question
       if (activeThread) {
-        const prior = await listWhatsAppNamedThreadMessages(pool, sender, activeThread.name_key, 12)
+        const prior = threadHistoryWindow(await listAllWhatsAppNamedThreadMessages(pool, sender, activeThread.name_key))
         const historyText = prior.map((row) => `${row.role === 'assistant' ? 'PBMP' : 'You'}: ${row.text}`).join('\n')
         agentQuestion = [
           `Continue the WhatsApp thread "${activeThread.name}".`,
@@ -4327,7 +4349,7 @@ export function registerAiRoutes(app) {
           } catch (error) {
             console.error('WhatsApp inbound reply could not be stored', error?.message || error)
           }
-          const sendResult = await sendWhatsAppText(item.from, response)
+          const sendResult = await sendWhatsAppThreadReply(item.from, response)
           if (sendResult.ok) {
             await finishWhatsAppJob(pool, item.id)
             resumed += 1
@@ -4361,7 +4383,7 @@ export function registerAiRoutes(app) {
             const activeThread = loadedThread || await activeWhatsAppNamedThread(pool, sender)
             let agentQuestion = question
             if (activeThread) {
-              const prior = await listWhatsAppNamedThreadMessages(pool, sender, activeThread.name_key, 12)
+              const prior = threadHistoryWindow(await listAllWhatsAppNamedThreadMessages(pool, sender, activeThread.name_key))
               const historyText = prior.map((row) => `${row.role === 'assistant' ? 'PBMP' : 'You'}: ${row.text}`).join('\n')
               agentQuestion = [
                 `Continue the WhatsApp thread "${activeThread.name}".`,

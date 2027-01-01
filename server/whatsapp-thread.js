@@ -41,12 +41,6 @@ function senderKey(sender) {
   return String(sender || '').replace(/[^\w.+-]/g, '').slice(0, 80) || 'whatsapp'
 }
 
-function clip(text, limit = 4000) {
-  const value = String(text || '').trim()
-  if (value.length <= limit) return value
-  return `${value.slice(0, limit - 20).trim()}\n...`
-}
-
 export async function activeWhatsAppNamedThread(pool, sender) {
   const clean = senderKey(sender)
   const [rows] = await pool.query(
@@ -59,6 +53,25 @@ export async function activeWhatsAppNamedThread(pool, sender) {
     [clean],
   )
   return rows[0] || null
+}
+
+function mapNamedThreadMessage(row) {
+  return {
+    role: row.role === 'assistant' ? 'assistant' : 'user',
+    text: String(row.text || ''),
+    createdAt: row.created_at,
+  }
+}
+
+export async function listAllWhatsAppNamedThreadMessages(pool, sender, nameKey) {
+  const [rows] = await pool.query(
+    `SELECT role, text, created_at
+     FROM whatsapp_named_thread_messages
+     WHERE sender = ? AND name_key = ?
+     ORDER BY id ASC`,
+    [senderKey(sender), threadNameKey(nameKey)],
+  )
+  return rows.map(mapNamedThreadMessage)
 }
 
 export async function listWhatsAppNamedThreadMessages(pool, sender, nameKey, limit = 40) {
@@ -75,15 +88,11 @@ export async function listWhatsAppNamedThreadMessages(pool, sender, nameKey, lim
      ORDER BY id ASC`,
     [senderKey(sender), threadNameKey(nameKey), take],
   )
-  return rows.map((row) => ({
-    role: row.role === 'assistant' ? 'assistant' : 'user',
-    text: String(row.text || ''),
-    createdAt: row.created_at,
-  }))
+  return rows.map(mapNamedThreadMessage)
 }
 
 export async function appendWhatsAppNamedThreadMessage(pool, sender, nameKey, role, text) {
-  const body = String(text || '').trim().slice(0, 8000)
+  const body = String(text || '').trim()
   if (!body) return
   await pool.query(
     `INSERT INTO whatsapp_named_thread_messages (sender, name_key, role, text)
@@ -155,16 +164,6 @@ async function findWorkbenchChat(pool, name) {
   }
 }
 
-async function namedThreadMessageCount(pool, sender, nameKey) {
-  const [rows] = await pool.query(
-    `SELECT COUNT(*) AS n
-     FROM whatsapp_named_thread_messages
-     WHERE sender = ? AND name_key = ?`,
-    [senderKey(sender), threadNameKey(nameKey)],
-  )
-  return Number(rows[0]?.n || 0)
-}
-
 async function replaceNamedThreadMessages(pool, sender, nameKey, messages) {
   await pool.query(
     'DELETE FROM whatsapp_named_thread_messages WHERE sender = ? AND name_key = ?',
@@ -204,23 +203,28 @@ async function ensureNamedThread(pool, sender, name) {
         imported: chatgpt.messages.length,
       }
     }
-    const stored = await namedThreadMessageCount(pool, cleanSender, nameKey)
-    if (existing[0].source !== 'chatgpt' || stored === 0) {
+    const stored = await listAllWhatsAppNamedThreadMessages(pool, cleanSender, nameKey)
+    const imported = chatgpt.messages
+    const prefixMatches = existing[0].source === 'chatgpt' && imported.every((message, index) => (
+      stored[index]?.role === message.role && stored[index]?.text === message.text
+    ))
+    if (!prefixMatches || stored.length < imported.length) {
+      const extras = existing[0].source === 'chatgpt' && stored.length > imported.length
+        ? stored.slice(imported.length)
+        : existing[0].source === 'chatgpt'
+          ? []
+          : stored
       await pool.query(
         `UPDATE whatsapp_named_threads
          SET name = ?, prompt = ?, source = 'chatgpt'
          WHERE sender = ? AND name_key = ?`,
         [display, prompt, cleanSender, nameKey],
       )
-      if (stored === 0) await replaceNamedThreadMessages(pool, cleanSender, nameKey, chatgpt.messages)
-      else {
-        const prior = await listWhatsAppNamedThreadMessages(pool, cleanSender, nameKey, 80)
-        await replaceNamedThreadMessages(pool, cleanSender, nameKey, [...chatgpt.messages, ...prior])
-      }
+      await replaceNamedThreadMessages(pool, cleanSender, nameKey, [...imported, ...extras])
       return {
         thread: { sender: cleanSender, name_key: nameKey, name: display, prompt, source: 'chatgpt' },
         created: false,
-        imported: chatgpt.messages.length,
+        imported: imported.length,
       }
     }
     return { thread: existing[0], created: false, imported: 0 }
@@ -256,23 +260,61 @@ async function ensureNamedThread(pool, sender, name) {
   }
 }
 
-function formatHistory(messages, limit = 12) {
-  const recent = messages.slice(-limit)
-  if (!recent.length) return 'No messages are stored in this thread yet.'
-  return recent
-    .map((row) => `${row.role === 'assistant' ? 'PBMP' : 'You'}: ${row.text}`)
-    .join('\n')
+export function formatThreadHistory(messages) {
+  if (!messages.length) return 'No messages are stored in this thread yet.'
+  return messages
+    .map((row, index) => `${index + 1}. ${row.role === 'assistant' ? 'PBMP' : 'You'}: ${row.text}`)
+    .join('\n\n')
+}
+
+export function threadHistoryWindow(messages, { maxMessages = 24, maxChars = 24000 } = {}) {
+  const rows = Array.isArray(messages) ? messages : []
+  if (!rows.length) return []
+  const totalChars = rows.reduce((sum, row) => sum + String(row.text || '').length, 0)
+  if (rows.length <= maxMessages && totalChars <= maxChars) return rows
+
+  const startBudget = Math.ceil(maxMessages / 2)
+  const endBudget = Math.floor(maxMessages / 2)
+  const startChars = Math.ceil(maxChars / 2)
+  const endChars = Math.floor(maxChars / 2)
+  const start = []
+  let usedStart = 0
+  for (const row of rows) {
+    const text = String(row.text || '')
+    if (start.length >= startBudget) break
+    if (start.length && usedStart + text.length > startChars) break
+    start.push(row)
+    usedStart += text.length
+  }
+  const end = []
+  let usedEnd = 0
+  for (let index = rows.length - 1; index >= start.length; index -= 1) {
+    const row = rows[index]
+    const text = String(row.text || '')
+    if (end.length >= endBudget) break
+    if (end.length && usedEnd + text.length > endChars) break
+    end.push(row)
+    usedEnd += text.length
+  }
+  end.reverse()
+  if (start.length + end.length >= rows.length) return rows
+  return [
+    ...start,
+    { role: 'assistant', text: 'Middle of the thread is omitted here. The opening prompt and the latest messages are kept.' },
+    ...end,
+  ]
 }
 
 async function threadSummary(pool, sender, thread, { loaded = false } = {}) {
-  const messages = await listWhatsAppNamedThreadMessages(pool, sender, thread.name_key, 40)
+  const messages = await listAllWhatsAppNamedThreadMessages(pool, sender, thread.name_key)
   const lines = [
     `${loaded ? 'Thread loaded' : 'Thread'}: ${thread.name}`,
     `Messages: ${messages.length}`,
+    'History starts from the first prompt.',
   ]
   if (thread.prompt) lines.push(`Prompt: ${thread.prompt}`)
-  lines.push('', formatHistory(messages))
-  return clip(lines.join('\n'))
+  lines.push('', formatThreadHistory(messages))
+  return lines.join('\n')
 }
 
 export async function runWhatsAppThreadCommand(pool, sender, text) {
@@ -306,13 +348,14 @@ export async function runWhatsAppThreadCommand(pool, sender, text) {
     )
     if (!rows[0]) {
       if (chatgpt) {
-        return clip([
+        return [
           `ChatGPT thread: ${chatgpt.title}`,
           `Messages: ${chatgpt.messages.length}`,
+          'History starts from the first prompt.',
           'Send Load thread ' + chatgpt.title + ' to continue this chat on WhatsApp.',
           '',
-          formatHistory(chatgpt.messages),
-        ].join('\n'))
+          formatThreadHistory(chatgpt.messages),
+        ].join('\n')
       }
       const workbench = await findWorkbenchChat(pool, command.name)
       if (!workbench) {
@@ -322,13 +365,14 @@ export async function runWhatsAppThreadCommand(pool, sender, text) {
         }
         return `No thread named "${command.name}" is saved for this WhatsApp chat.`
       }
-      return clip([
+      return [
         `Saved PBMP chat: ${workbench.title}`,
         `Messages: ${workbench.messages.length}`,
+        'History starts from the first prompt.',
         'Send Load thread ' + workbench.title + ' to continue this chat on WhatsApp.',
         '',
-        formatHistory(workbench.messages),
-      ].join('\n'))
+        formatThreadHistory(workbench.messages),
+      ].join('\n')
     }
     const active = await activeWhatsAppNamedThread(pool, sender)
     return threadSummary(pool, sender, rows[0], { loaded: active?.name_key === rows[0].name_key })
@@ -360,7 +404,7 @@ export async function runWhatsAppThreadCommand(pool, sender, text) {
       ? 'This thread is new. The next message will continue from here.'
       : 'This thread is new. ChatGPT account history is not imported yet, so earlier chatgpt.com messages are not in this thread.')
     : 'The next message will continue this thread history and prompt.'
-  return clip(`${summary}\n\n${intro}\nSend Release thread ${ensured.thread.name} to stop.`)
+  return `${summary}\n\n${intro}\nSend Release thread ${ensured.thread.name} to stop.`
 }
 
 export function loadedThreadSystemPrompt(thread) {

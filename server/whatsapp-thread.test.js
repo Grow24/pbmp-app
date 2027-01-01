@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  formatThreadHistory,
   loadedThreadSystemPrompt,
   readWhatsAppThreadCommand,
+  threadHistoryWindow,
   threadNameKey,
   whatsAppAgentThreadId,
   whatsAppThreadUsage,
@@ -29,4 +31,28 @@ test('a loaded thread gets its own agent thread id and prompt', () => {
   )
   assert.match(loadedThreadSystemPrompt({ name: 'sales plan', prompt: 'Keep the pricing decision.' }), /Keep the pricing decision/)
   assert.match(whatsAppThreadUsage(), /Load thread sales plan/)
+})
+
+test('thread history starts from the first prompt', () => {
+  const history = formatThreadHistory([
+    { role: 'user', text: 'Here, we will understand the APIs from the main AI model providers.' },
+    { role: 'assistant', text: 'I will build a provider-neutral map first.' },
+    { role: 'assistant', text: 'I will make this an AI Model map.' },
+  ])
+  assert.match(history, /^1\. You: Here, we will understand the APIs/)
+  assert.match(history, /3\. PBMP: I will make this an AI Model map/)
+  assert.equal(history.includes('2. PBMP: I will build a provider-neutral map first.'), true)
+})
+
+test('a long thread keeps the opening prompt and the latest messages', () => {
+  const messages = Array.from({ length: 33 }, (_, index) => ({
+    role: index % 2 === 0 ? 'user' : 'assistant',
+    text: index === 0
+      ? 'Here, we will understand the APIs from the main AI model providers.'
+      : `Message ${index + 1} ${'detail '.repeat(80)}`,
+  }))
+  const windowed = threadHistoryWindow(messages, { maxMessages: 12, maxChars: 4000 })
+  assert.equal(windowed[0].text.startsWith('Here, we will understand the APIs'), true)
+  assert.equal(windowed.at(-1).text.startsWith('Message 33'), true)
+  assert.equal(windowed.some((row) => /opening prompt and the latest messages/.test(row.text)), true)
 })

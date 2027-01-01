@@ -56,7 +56,7 @@ export function visibleChatGptMessages(conversation) {
     if (role !== 'user' && role !== 'assistant') continue
     const text = chatgptMessageText(message.content)
     if (!text) continue
-    messages.push({ role, text: text.slice(0, 8000) })
+    messages.push({ role, text })
   }
   return messages
 }
