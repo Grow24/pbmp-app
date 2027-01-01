@@ -111,6 +111,12 @@ import {
   importChatGptConversations,
   listImportedChatGptThreads,
 } from './chatgpt-export.js'
+import {
+  appendChatGptZipChunk,
+  chatgptImportStatus,
+  finishChatGptZipUpload,
+  startChatGptZipUpload,
+} from './chatgpt-zip.js'
 import { askAgent, askHarness, inspectAgent } from './agent-client.js'
 import { wantsHarness } from './agent-harness.js'
 import { inspectResearcher, researchTopic, wantsWebResearch } from './research-client.js'
@@ -1858,6 +1864,24 @@ export function registerAiRoutes(app) {
     res.status(201).json(mapProject(rows[0]))
   })
 
+  function readRequestBuffer(req, limit) {
+    return new Promise((resolve, reject) => {
+      const chunks = []
+      let size = 0
+      req.on('data', (chunk) => {
+        size += chunk.length
+        if (size > limit) {
+          reject(new Error('ChatGPT zip chunk is too large.'))
+          req.destroy()
+          return
+        }
+        chunks.push(chunk)
+      })
+      req.on('end', () => resolve(Buffer.concat(chunks)))
+      req.on('error', reject)
+    })
+  }
+
   app.get('/api/chatgpt/threads', async (_req, res) => {
     const threads = await listImportedChatGptThreads(pool, 40)
     res.json({
@@ -1884,6 +1908,45 @@ export function registerAiRoutes(app) {
       res.json({ ok: true, assetId: result.assetId, mime: result.mime, bytes: result.bytes })
     } catch (error) {
       res.status(400).json({ ok: false, error: error?.message || 'ChatGPT image could not be imported' })
+    }
+  })
+
+  app.get('/api/chatgpt/import-status', (_req, res) => {
+    res.json({ ok: true, ...chatgptImportStatus() })
+  })
+
+  app.post('/api/chatgpt/zip/start', async (req, res) => {
+    try {
+      const started = await startChatGptZipUpload({
+        name: req.body?.name,
+        size: req.body?.size,
+      })
+      res.json({ ok: true, ...started })
+    } catch (error) {
+      res.status(400).json({ ok: false, error: error?.message || 'ChatGPT zip upload could not start' })
+    }
+  })
+
+  app.put('/api/chatgpt/zip/:uploadId', async (req, res) => {
+    try {
+      const chunk = await readRequestBuffer(req, 9 * 1024 * 1024)
+      const result = await appendChatGptZipChunk(
+        req.params.uploadId,
+        req.get('x-upload-offset') || req.query.offset,
+        chunk,
+      )
+      res.json({ ok: true, ...result })
+    } catch (error) {
+      res.status(400).json({ ok: false, error: error?.message || 'ChatGPT zip chunk could not be stored' })
+    }
+  })
+
+  app.post('/api/chatgpt/zip/:uploadId/finish', async (req, res) => {
+    try {
+      const started = await finishChatGptZipUpload(pool, req.params.uploadId)
+      res.json({ ok: true, ...started })
+    } catch (error) {
+      res.status(400).json({ ok: false, error: error?.message || 'ChatGPT export zip could not be imported' })
     }
   })
 

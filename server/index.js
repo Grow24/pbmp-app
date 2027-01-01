@@ -18,6 +18,7 @@ import { ffmpegReady } from './whatsapp-speech.js'
 import { ensureWhatsAppAppSubscribed } from './whatsapp-channel.js'
 import { loadDealDirectory } from './zoho-deal-directory.js'
 import { importChatGptExportFile } from './chatgpt-export.js'
+import { startChatGptInboxWatcher } from './chatgpt-zip.js'
 
 dotenv.config()
 
@@ -572,6 +573,7 @@ async function start() {
     }
     sendDueWhatsAppBackups()
     setInterval(sendDueWhatsAppBackups, 60 * 60 * 1000)
+    startChatGptInboxWatcher(pool)
   })
 }
 

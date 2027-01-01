@@ -353,6 +353,8 @@ services:
       META_APP_SECRET: ${META_APP_SECRET:-}
     extra_hosts:
       - "host.containers.internal:host-gateway"
+    volumes:
+      - pbmp-chatgpt-data:/app/data/chatgpt
     expose:
       - "8080"
     depends_on:
@@ -376,3 +378,4 @@ volumes:
   pbmp-llama-models:
   pbmp-vllm-data:
   pbmp-agent-memory:
+  pbmp-chatgpt-data:
