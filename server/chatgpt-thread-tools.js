@@ -6,6 +6,7 @@ import {
   loadChatGptAsset,
   searchImportedChatGptThreads,
 } from './chatgpt-export.js'
+import { readableChatGptText } from './chatgpt-visual.js'
 import { threadHistoryWindow } from './whatsapp-thread.js'
 
 export function chatgptAssetUrl(assetId) {
@@ -46,7 +47,7 @@ export function renderChatGptThread(messages = []) {
         name: part.assetId,
         url: chatgptAssetUrl(part.assetId),
       }))
-    const text = String(message.text || '').trim()
+    const text = readableChatGptText(String(message.text || '')).trim()
     return {
       id: message.id || `imported-${index + 1}`,
       role: message.role === 'assistant' ? 'assistant' : 'user',
@@ -68,7 +69,7 @@ export function buildThreadContext(messages = [], { maxMessages = 40, maxChars =
         : ''
       return {
         role: item.role,
-        text: `${String(item.text || '').trim()}${imageNote}`.trim(),
+        text: `${readableChatGptText(String(item.text || '')).trim()}${imageNote}`.trim(),
       }
     })
     .filter((item) => item.text)

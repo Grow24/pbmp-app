@@ -71,10 +71,44 @@ export async function renderChatGptVisual(spec) {
   return png
 }
 
-function stripInlineMarkup(text) {
+function markupAttr(attrs, name) {
+  const match = String(attrs || '').match(new RegExp(`${name}="([^"]*)"`))
+  return match ? match[1] : ''
+}
+
+function chartMarkdown(attrs) {
+  const match = String(attrs || '').match(/content=\{(\{[\s\S]*\})\}/)
+  if (!match) return ''
+  try {
+    const spec = JSON.parse(match[1])
+    const title = spec?.meta?.title || 'Chart'
+    const xKey = spec?.xKey || 'item'
+    const series = Array.isArray(spec?.series) ? spec.series : []
+    const headers = [xKey, ...series.map((item) => item.label || item.dataKey || 'value')]
+    const rows = (Array.isArray(spec?.data) ? spec.data : []).map((row) => [
+      row?.[xKey],
+      ...series.map((item) => row?.[item.dataKey]),
+    ])
+    if (!rows.length) return title
+    return `${title}\n${markdownTable(headers, rows)}`
+  } catch {
+    return ''
+  }
+}
+
+function flattenChatGptMarkup(text) {
   return String(text || '')
-    .replace(/<\/?(?:Cite|MemoryCite)\b[^>]*\/?>/g, '')
-    .replace(/<\/?(?:Entity|Link|escape|text|title|icon|row|col|divider|list|list-item|CodeBlock)\b[^>]*>/g, '')
+    .replace(/<Chart\b([^>]*)\/>/g, (_, attrs) => chartMarkdown(attrs))
+    .replace(/<Entity\b([^>]*)\/>/g, (_, attrs) => markupAttr(attrs, 'value'))
+    .replace(/<Link\b([^>]*)\/>/g, (_, attrs) => markupAttr(attrs, 'title') || markupAttr(attrs, 'url'))
+    .replace(/<(?:Cite|MemoryCite|AsyncImageGroup)\b[^>]*\/?>/g, '')
+    .replace(/<(?:icon|divider|input)\b[^>]*\/?>/g, '')
+    .replace(/<\/?(?:Entity|Link|escape|text|title|icon|row|col|divider|list|list-item|CodeBlock|badge|caption|box|grid|grid-item|table|span|checkbox|WritingBlock|label|radio-group|radio|input)\b[^>]*>/g, '')
+    .replace(/<\/?[A-Z][A-Za-z0-9]*\b[^>]*\/?>/g, '')
+}
+
+function stripInlineMarkup(text) {
+  return flattenChatGptMarkup(text)
     .replace(/\{#[^}]+\}/g, '')
     .replace(/\{\/each\}/g, '')
     .replace(/\{r\[\d+\]\}/g, '')
@@ -83,6 +117,10 @@ function stripInlineMarkup(text) {
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
+}
+
+export function hasChatGptCanvasMarkup(text) {
+  return /<(?:box|grid|table|badge|icon|caption|Chart|Entity|Cite|Link|checkbox|WritingBlock|AsyncImageGroup|radio|input|label)\b|\{#each\b/.test(String(text || ''))
 }
 
 function parseJsonArray(source) {
@@ -102,9 +140,9 @@ function extractEachArray(block) {
 function cellText(value) {
   if (Array.isArray(value)) return value.map(cellText).filter(Boolean).join(' ')
   if (value && typeof value === 'object') {
-    return String(value.t || value.title || value.c || value.n || value.text || '').trim()
+    return stripInlineMarkup(String(value.t || value.title || value.c || value.n || value.text || ''))
   }
-  return String(value || '').replace(/\*\*/g, '').trim()
+  return stripInlineMarkup(String(value || '').replace(/\*\*/g, ''))
 }
 
 function parseMarkdownTable(lines, start) {
@@ -158,10 +196,44 @@ function textsIn(block) {
     .filter(Boolean)
 }
 
+function topLevelBlocks(source, tag) {
+  const text = String(source || '')
+  const blocks = []
+  let cursor = 0
+  while (cursor < text.length) {
+    const at = tagIndex(text, tag, cursor)
+    if (at < 0) break
+    const end = findBalanced(text, at, tag)
+    if (end < 0) break
+    blocks.push(text.slice(at, end))
+    cursor = end
+  }
+  return blocks
+}
+
+function cardFromMarkup(part) {
+  const texts = textsIn(part)
+  if (texts.length) {
+    return {
+      title: texts[0],
+      body: texts.slice(1).join(' '),
+      tone: toneFor(part),
+    }
+  }
+  const clean = stripInlineMarkup(part)
+  if (!clean) return null
+  const [title, ...rest] = clean.split('\n').map((line) => line.trim()).filter(Boolean)
+  return { title, body: rest.join(' '), tone: toneFor(part) }
+}
+
 function parseCards(block) {
   const each = extractEachArray(block)
   const items = []
-  if (Array.isArray(each) && each.length && each.every((row) => row && typeof row === 'object' && !Array.isArray(row))) {
+  if (Array.isArray(each) && each.length && each.every((row) => typeof row === 'string' || typeof row === 'number')) {
+    for (const row of each) {
+      items.push({ title: String(row), body: '', tone: 'slate' })
+    }
+  } else if (Array.isArray(each) && each.length && each.every((row) => row && typeof row === 'object' && !Array.isArray(row))) {
     for (const row of each) {
       items.push({
         title: [row.n, row.t || row.title].filter(Boolean).join(' · '),
@@ -170,15 +242,17 @@ function parseCards(block) {
       })
     }
   } else {
-    const parts = String(block || '').split(/<grid-item\b[^>]*>/i).slice(1)
-    for (const part of parts) {
-      const texts = textsIn(part)
-      if (!texts.length) continue
-      items.push({
-        title: texts[0],
-        body: texts.slice(1).join(' '),
-        tone: toneFor(part),
-      })
+    const gridItems = String(block || '').split(/<grid-item\b[^>]*>/i).slice(1)
+    const sourceItems = gridItems.length
+      ? gridItems
+      : topLevelBlocks(String(block || '').replace(/^<box\b[^>]*>/i, '').replace(/<\/box>\s*$/i, ''), 'box')
+    const nestedGrid = topLevelBlocks(block, 'grid')[0]
+    const nestedBoxes = nestedGrid
+      ? topLevelBlocks(nestedGrid.replace(/^<grid\b[^>]*>/i, '').replace(/<\/grid>\s*$/i, ''), 'box')
+      : []
+    for (const part of (sourceItems.length ? sourceItems : nestedBoxes)) {
+      const card = cardFromMarkup(part)
+      if (card) items.push(card)
     }
   }
   if (!items.length) return null
@@ -195,8 +269,19 @@ function parseCards(block) {
   }
 }
 
+function tableTitle(block) {
+  return stripInlineMarkup(String(block || '').replace(/<\/?table\b[^>]*>/gi, ''))
+}
+
+function tagIndex(source, tag, from = 0) {
+  const match = new RegExp(`<${tag}(?=[\\s>/])`, 'ig')
+  match.lastIndex = from
+  const found = match.exec(source)
+  return found ? found.index : -1
+}
+
 function findBalanced(text, start, tag) {
-  const open = new RegExp(`<${tag}\\b[^>]*>`, 'ig')
+  const open = new RegExp(`<${tag}(?=[\\s>/])[^>]*>`, 'ig')
   const close = new RegExp(`</${tag}>`, 'ig')
   open.lastIndex = start
   const first = open.exec(text)
@@ -231,11 +316,12 @@ export function splitChatGptVisualBlocks(text) {
   }
 
   while (cursor < source.length) {
-    const tableAt = source.indexOf('<table', cursor)
-    const boxAt = source.indexOf('<box', cursor)
+    const tableAt = tagIndex(source, 'table', cursor)
+    const boxAt = tagIndex(source, 'box', cursor)
+    const gridAt = tagIndex(source, 'grid', cursor)
     const mdMatch = source.slice(cursor).match(/^\s*\|.+\|\s*$/m)
     const mdAt = mdMatch ? cursor + mdMatch.index : -1
-    const nextMarks = [tableAt, boxAt, mdAt].filter((value) => value >= 0)
+    const nextMarks = [tableAt, boxAt, gridAt, mdAt].filter((value) => value >= 0)
     const next = nextMarks.length ? Math.min(...nextMarks) : -1
     if (next < 0) {
       pushText(source.slice(cursor))
@@ -257,9 +343,14 @@ export function splitChatGptVisualBlocks(text) {
     if (next === tableAt) {
       const end = findBalanced(source, next, 'table')
       if (end > next) {
-        const parsed = parseChatGptTable(source.slice(next, end))
+        const slice = source.slice(next, end)
+        const parsed = parseChatGptTable(slice)
         if (parsed) blocks.push(parsed)
-        else pushText(source.slice(next, end))
+        else {
+          const title = tableTitle(slice)
+          if (title) blocks.push({ type: 'text', text: title })
+          else pushText(slice)
+        }
         cursor = end
         continue
       }
@@ -269,7 +360,19 @@ export function splitChatGptVisualBlocks(text) {
       const end = findBalanced(source, next, 'box')
       if (end > next) {
         const slice = source.slice(next, end)
-        const cards = /<grid\b|<grid-item\b|\{#each/.test(slice) ? parseCards(slice) : null
+        const cards = /<grid\b|<grid-item\b|\{#each|<box\b/.test(slice.slice(1)) ? parseCards(slice) : null
+        if (cards) blocks.push(cards)
+        else pushText(slice)
+        cursor = end
+        continue
+      }
+    }
+
+    if (next === gridAt) {
+      const end = findBalanced(source, next, 'grid')
+      if (end > next) {
+        const slice = source.slice(next, end)
+        const cards = parseCards(slice)
         if (cards) blocks.push(cards)
         else pushText(slice)
         cursor = end
@@ -281,6 +384,50 @@ export function splitChatGptVisualBlocks(text) {
     cursor = next + 1
   }
   return blocks
+}
+
+function markdownTable(headers, rows) {
+  const columns = headers.map((cell) => String(cell || '').replace(/\|/g, '/'))
+  return [
+    `| ${columns.join(' | ')} |`,
+    `| ${columns.map(() => '---').join(' | ')} |`,
+    ...rows.map((row) => `| ${columns.map((_, index) => String(row[index] || '').replace(/\|/g, '/')).join(' | ')} |`),
+  ].join('\n')
+}
+
+function cardsMarkdown(block) {
+  const lines = []
+  if (block.title) lines.push(block.title)
+  if (block.subtitle) lines.push(block.subtitle)
+  if (block.columns === 2 && block.items.length === 2 && block.items.every((item) => item.body)) {
+    lines.push(markdownTable(
+      block.items.map((item) => item.title),
+      [block.items.map((item) => item.body)],
+    ))
+    return lines.join('\n')
+  }
+  for (const item of block.items) {
+    lines.push(item.body ? `- ${item.title} — ${item.body}` : `- ${item.title}`)
+  }
+  return lines.filter(Boolean).join('\n')
+}
+
+export function readableChatGptText(text) {
+  if (!hasChatGptCanvasMarkup(text)) return String(text || '')
+  return flattenChatGptMarkup(
+    splitChatGptVisualBlocks(text)
+      .map((block) => {
+        if (block.type === 'text') return block.text
+        if (block.type === 'table') return markdownTable(block.headers, block.rows)
+        if (block.type === 'cards') return cardsMarkdown(block)
+        return ''
+      })
+      .filter(Boolean)
+      .join('\n\n'),
+  )
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
 }
 
 export function plainChatGptText(text) {

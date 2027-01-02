@@ -110,6 +110,7 @@ import {
   importChatGptAsset,
   importChatGptConversations,
 } from './chatgpt-export.js'
+import { readableChatGptText } from './chatgpt-visual.js'
 import {
   buildThreadContext,
   chatGptThreadSystemPrompt,
@@ -476,7 +477,7 @@ function mapMessage(row) {
   return {
     id: row.id,
     role: row.role,
-    text: row.text,
+    text: readableChatGptText(row.text),
     imageName: row.image_name,
     imageData: row.image_data,
     images,
