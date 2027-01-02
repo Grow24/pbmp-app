@@ -961,10 +961,10 @@ function requestedLanguage(text) {
 function requestedOperation(text) {
   const source = String(text || '')
   const rules = [
-    ['square', /square|squared|वर्ग|varg/i],
-    ['division', /divis|divide|divided|भाग|bhag/i],
-    ['multiplication', /multipl|product|गुणा|guna/i],
-    ['addition', /addit|\badd\b|\bsum\b|जोड़|jod|\bplus\b/i],
+    ['square', /square|squared/i],
+    ['division', /divis|divide|divided/i],
+    ['multiplication', /multipl|product/i],
+    ['addition', /addit|\badd\b|\bsum\b|\bplus\b/i],
   ]
   let found = ''
   let at = Infinity
@@ -1506,7 +1506,7 @@ function localAssistantReply({ message, context, imageName, imageData }) {
   if (intent === 'chart' || wantsChart(message)) parts.push(chart)
   const language = requestedLanguage(message)
   const operation = requestedOperation(message)
-  const namedOperation = /square|squared|वर्ग|varg|divis|divide|divided|भाग|bhag|multipl|product|गुणा|guna|addit|\badd\b|\bsum\b|जोड़|jod|\bplus\b/i.test(message)
+  const namedOperation = /square|squared|divis|divide|divided|multipl|product|addit|\badd\b|\bsum\b|\bplus\b/i.test(message)
   const wantsGeneratedProgram = Boolean(language && (namedOperation || /\b(program|script)\b/i.test(message)))
   if (wantsTable(message)) parts.push(localTableReply(title, blocks))
   if (wantsScript(message) && language !== 'java') parts.push(localScriptReply(title, blocks))
@@ -2181,7 +2181,7 @@ export function registerAiRoutes(app) {
       .filter((row) => row.text)
       .map((row) => ({
         role: named ? row.role : (row.direction === 'out' ? 'assistant' : 'user'),
-        content: String(row.text).slice(0, 16000),
+        content: named ? String(row.text) : String(row.text).slice(0, 16000),
       }))
     const latest = String(latestQuestion || '').trim()
     const last = history[history.length - 1]

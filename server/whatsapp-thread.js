@@ -360,7 +360,9 @@ async function richChatGptThreadReply(pool, chatgpt, headerLines) {
   return threadReply(text, parts)
 }
 
-export function threadHistoryWindow(messages, { maxMessages = 24, maxChars = 24000 } = {}) {
+export const THREAD_CONTEXT_LIMITS = { maxMessages: 200, maxChars: 180000 }
+
+export function threadHistoryWindow(messages, { maxMessages = THREAD_CONTEXT_LIMITS.maxMessages, maxChars = THREAD_CONTEXT_LIMITS.maxChars } = {}) {
   const rows = Array.isArray(messages) ? messages : []
   if (!rows.length) return []
   const totalChars = rows.reduce((sum, row) => sum + String(row.text || '').length, 0)
@@ -524,6 +526,8 @@ export function loadedThreadSystemPrompt(thread) {
     `The loaded thread is "${thread?.name || 'thread'}".`,
     'Continue this thread. Use the earlier messages and the thread prompt.',
     'Answer the latest user message. Keep the reply suitable for WhatsApp.',
+    'If later messages update an earlier decision, follow the later update.',
+    'If the thread discusses more than one server or ownership arrangement, keep those distinctions.',
     'Always reply in English. If the user writes in Hindi or another language, still answer in English.',
     'Write the reply in the order it should be sent.',
     'When an image belongs in the reply, put that image on its own line as GENERATE_IMAGE: followed by a detailed image prompt.',

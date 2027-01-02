@@ -43,9 +43,9 @@ def wants_harness(message: str) -> bool:
 
 def read_harness_decision(message: str) -> str:
     text = " ".join(str(message or "").lower().split())
-    if text in {"approve booking", "approve invoice", "yes book", "haan book karo", "book it"}:
+    if text in {"approve booking", "approve invoice", "yes book", "book it"}:
         return "approve"
-    if text in {"reject booking", "reject invoice", "do not book", "mat book karo"}:
+    if text in {"reject booking", "reject invoice", "do not book"}:
         return "reject"
     return ""
 

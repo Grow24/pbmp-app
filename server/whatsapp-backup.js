@@ -22,22 +22,18 @@ export function readWhatsAppBackupCommand(text) {
     'auto backup off',
     'automatic backup off',
     'stop auto backup',
-    'auto backup band',
   ].includes(value)) return 'auto-off'
   if ([
     'auto backup',
     'auto backup on',
     'automatic backup',
     'automatic backup on',
-    'auto backup chalu',
   ].includes(value)) return 'auto-on'
   if ([
     'backup',
     'backup history',
     'whatsapp backup',
     'backup whatsapp history',
-    'mera backup',
-    'backup bhejo',
     'history backup',
   ].includes(value)) return 'manual'
   if ([

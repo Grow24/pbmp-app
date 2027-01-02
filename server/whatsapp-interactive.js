@@ -528,7 +528,7 @@ export function wantsMenu(text) {
     .toLowerCase()
     .replace(/[!?.,…]+$/u, '')
     .trim()
-  return ['hello', 'hi', 'menu', 'start', 'options', 'namaste'].includes(value)
+  return ['hello', 'hi', 'menu', 'start', 'options'].includes(value)
 }
 
 export function menuMessages() {

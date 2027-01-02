@@ -23,8 +23,8 @@ const HARNESS_HINTS = [
 
 export function readHarnessDecision(message) {
   const text = String(message || '').trim().toLowerCase().replace(/\s+/g, ' ')
-  if (['approve booking', 'approve invoice', 'yes book', 'haan book karo', 'book it'].includes(text)) return 'approve'
-  if (['reject booking', 'reject invoice', 'do not book', 'mat book karo'].includes(text)) return 'reject'
+  if (['approve booking', 'approve invoice', 'yes book', 'book it'].includes(text)) return 'approve'
+  if (['reject booking', 'reject invoice', 'do not book'].includes(text)) return 'reject'
   return ''
 }
 

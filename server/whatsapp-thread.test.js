@@ -6,6 +6,7 @@ import {
   readWhatsAppThreadCommand,
   threadHistoryWindow,
   threadNameKey,
+  THREAD_CONTEXT_LIMITS,
   whatsAppAgentThreadId,
   whatsAppThreadUsage,
 } from './whatsapp-thread.js'
@@ -31,6 +32,7 @@ test('a loaded thread gets its own agent thread id and prompt', () => {
   )
   assert.match(loadedThreadSystemPrompt({ name: 'sales plan', prompt: 'Keep the pricing decision.' }), /Keep the pricing decision/)
   assert.match(loadedThreadSystemPrompt({ name: 'sales plan' }), /Always reply in English/)
+  assert.match(loadedThreadSystemPrompt({ name: 'sales plan' }), /follow the later update/)
   assert.match(whatsAppThreadUsage(), /Load thread sales plan/)
 })
 
@@ -56,4 +58,19 @@ test('a long thread keeps the opening prompt and the latest messages', () => {
   assert.equal(windowed[0].text.startsWith('Here, we will understand the APIs'), true)
   assert.equal(windowed.at(-1).text.startsWith('Message 33'), true)
   assert.equal(windowed.some((row) => /opening prompt and the latest messages/.test(row.text)), true)
+})
+
+test('a loaded WhatsApp thread keeps the middle messages that Workbench also keeps', () => {
+  const messages = Array.from({ length: 64 }, (_, index) => ({
+    role: index % 2 ? 'assistant' : 'user',
+    text: index === 28
+      ? 'Coolify management is Coolify Cloud at coolify.io.'
+      : `Thread message ${index + 1} ${'detail '.repeat(400)}`,
+  }))
+  const kept = threadHistoryWindow(messages)
+  assert.equal(THREAD_CONTEXT_LIMITS.maxMessages, 200)
+  assert.equal(THREAD_CONTEXT_LIMITS.maxChars, 180000)
+  assert.equal(kept.length, 64)
+  assert.equal(kept.some((row) => row.text.includes('Coolify Cloud')), true)
+  assert.equal(kept.some((row) => /Middle of the thread is omitted/.test(row.text)), false)
 })

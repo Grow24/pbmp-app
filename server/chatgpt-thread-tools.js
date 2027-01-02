@@ -7,7 +7,7 @@ import {
   searchImportedChatGptThreads,
 } from './chatgpt-export.js'
 import { readableChatGptText } from './chatgpt-visual.js'
-import { threadHistoryWindow } from './whatsapp-thread.js'
+import { THREAD_CONTEXT_LIMITS, threadHistoryWindow } from './whatsapp-thread.js'
 
 export function chatgptAssetUrl(assetId) {
   const id = String(assetId || '').trim()
@@ -59,7 +59,7 @@ export function renderChatGptThread(messages = []) {
   })
 }
 
-export function buildThreadContext(messages = [], { maxMessages = 200, maxChars = 180000 } = {}) {
+export function buildThreadContext(messages = [], { maxMessages = THREAD_CONTEXT_LIMITS.maxMessages, maxChars = THREAD_CONTEXT_LIMITS.maxChars } = {}) {
   const rows = (Array.isArray(messages) ? messages : [])
     .filter((item) => item.role === 'user' || item.role === 'assistant')
     .filter((item) => !isUnreachableModelReply(item.text))

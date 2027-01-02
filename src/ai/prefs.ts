@@ -35,7 +35,6 @@ export const LAYOUT_OPTIONS: { value: AiLayout; label: string }[] = [
 
 export const SPEECH_LANG_OPTIONS: { value: string; label: string }[] = [
   { value: 'en-IN', label: 'English (India)' },
-  { value: 'hi-IN', label: 'Hindi (India)' },
   { value: 'en-US', label: 'English (US)' },
   { value: 'en-GB', label: 'English (UK)' },
 ]
@@ -57,7 +56,9 @@ export function prefsFromSettings(settings: AppSettings): AiPrefs {
     ttsCloudVoice: settings.ai_tts_cloud_voice || 'alloy',
     ttsAutoplay: flag(settings.ai_tts_autoplay, false),
     voiceReplyAfterMic: flag(settings.ai_voice_reply_after_mic, true),
-    speechLang: settings.ai_speech_lang || 'en-IN',
+    speechLang: SPEECH_LANG_OPTIONS.some((item) => item.value === settings.ai_speech_lang)
+      ? String(settings.ai_speech_lang)
+      : 'en-IN',
     speechVoice: settings.ai_speech_voice || '',
     autoSendMs: Number(settings.ai_auto_send_ms || 900),
     imageResize: flag(settings.ai_image_resize, true),
