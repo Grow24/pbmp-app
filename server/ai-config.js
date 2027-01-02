@@ -48,6 +48,29 @@ export function litellmHealthUrl(base) {
   return `${trimmed.replace(/\/v1$/, '')}/health/liveliness`
 }
 
+let resolvedCache = { at: 0, config: null }
+
+export async function resolveChatConfig(env = process.env, stored = {}, fetchImpl = fetch) {
+  const primary = readChatConfig(env, stored)
+  if (primary.gateway !== 'litellm') return primary
+  const cacheable = fetchImpl === fetch
+  if (cacheable && resolvedCache.config && Date.now() - resolvedCache.at < 5000) return resolvedCache.config
+  const health = await inspectLiteLLM(env, fetchImpl)
+  let next = primary
+  if (!health.ok) {
+    const media = readMediaConfig(env, stored)
+    if (media.key) {
+      next = {
+        ...media,
+        gateway: 'direct',
+        model: media.model || 'gpt-4o-mini',
+      }
+    }
+  }
+  if (cacheable) resolvedCache = { at: Date.now(), config: next }
+  return next
+}
+
 export async function inspectLiteLLM(env = process.env, fetchImpl = fetch) {
   const config = readChatConfig(env)
   if (config.gateway !== 'litellm') {

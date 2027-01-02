@@ -158,13 +158,28 @@ export async function importChatGptExportFile(pool, filePath = chatgptExportPath
 }
 
 export async function listImportedChatGptThreads(pool, limit = 40) {
-  const take = Math.max(1, Math.min(80, Number(limit) || 40))
+  const take = Math.max(1, Math.min(300, Number(limit) || 40))
   const [rows] = await pool.query(
     `SELECT conversation_id, title, title_key, updated_at_unix, imported_at
      FROM chatgpt_imported_conversations
      ORDER BY COALESCE(updated_at_unix, 0) DESC, title ASC
      LIMIT ?`,
     [take],
+  )
+  return rows
+}
+
+export async function searchImportedChatGptThreads(pool, query = '', limit = 200) {
+  const take = Math.max(1, Math.min(300, Number(limit) || 200))
+  const needle = chatgptTitleKey(query)
+  if (!needle) return listImportedChatGptThreads(pool, take)
+  const [rows] = await pool.query(
+    `SELECT conversation_id, title, title_key, updated_at_unix, imported_at
+     FROM chatgpt_imported_conversations
+     WHERE title_key LIKE ?
+     ORDER BY COALESCE(updated_at_unix, 0) DESC, title ASC
+     LIMIT ?`,
+    [`%${needle}%`, take],
   )
   return rows
 }
@@ -185,6 +200,10 @@ function parseParts(value, fallbackText) {
     }
   }
   return fallbackText ? [{ type: 'text', text: fallbackText }] : []
+}
+
+export async function listImportedChatGptMessages(pool, conversationId) {
+  return messagesForConversation(pool, conversationId)
 }
 
 async function messagesForConversation(pool, conversationId) {
@@ -245,6 +264,27 @@ export async function loadChatGptAsset(pool, assetId) {
     filename: rows[0].filename,
     bytes: Buffer.from(rows[0].bytes || []),
   }
+}
+
+export async function getImportedChatGptThread(pool, idOrTitle) {
+  const id = String(idOrTitle || '').trim()
+  if (!id) return null
+  const [rows] = await pool.query(
+    `SELECT conversation_id, title, title_key
+     FROM chatgpt_imported_conversations
+     WHERE conversation_id = ?
+     LIMIT 1`,
+    [id],
+  )
+  if (rows[0]) {
+    return {
+      conversationId: rows[0].conversation_id,
+      title: rows[0].title,
+      titleKey: rows[0].title_key,
+      messages: await messagesForConversation(pool, rows[0].conversation_id),
+    }
+  }
+  return findImportedChatGptThread(pool, id)
 }
 
 export async function findImportedChatGptThread(pool, name) {

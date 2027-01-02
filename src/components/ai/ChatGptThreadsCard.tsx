@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useAi } from '../../context/AiContext'
 
-type ImportedThread = { title: string }
+type ImportedThread = { id: string; title: string }
 
 type ImportStatus = {
   state?: string
@@ -36,13 +37,19 @@ function statusText(status: ImportStatus) {
 }
 
 export function ChatGptThreadsCard() {
+  const { conversation, openChatGptThread } = useAi()
   const [busy, setBusy] = useState(false)
+  const [openingId, setOpeningId] = useState('')
   const [error, setError] = useState('')
   const [status, setStatus] = useState('')
+  const [query, setQuery] = useState('')
   const [threads, setThreads] = useState<ImportedThread[]>([])
+  const queryRef = useRef(query)
+  queryRef.current = query
 
-  const refresh = async () => {
-    const response = await fetch('/api/chatgpt/threads')
+  const refresh = async (search = query) => {
+    const params = search.trim() ? `?q=${encodeURIComponent(search.trim())}` : ''
+    const response = await fetch(`/api/chatgpt/threads${params}`)
     const body = await response.json().catch(() => ({}))
     if (!response.ok) throw new Error(body.error || 'ChatGPT threads could not be loaded')
     setThreads(Array.isArray(body.threads) ? body.threads : [])
@@ -56,7 +63,7 @@ export function ChatGptThreadsCard() {
   }
 
   useEffect(() => {
-    void refresh().catch((err) => {
+    void refresh('').catch((err) => {
       setError(err instanceof Error ? err.message : 'ChatGPT threads could not be loaded')
     })
     let lastFinished = ''
@@ -65,7 +72,7 @@ export function ChatGptThreadsCard() {
         .then((current) => {
           if (current.state === 'done' && current.finishedAt && current.finishedAt !== lastFinished) {
             lastFinished = current.finishedAt
-            return refresh()
+            return refresh(queryRef.current)
           }
           return undefined
         })
@@ -80,7 +87,7 @@ export function ChatGptThreadsCard() {
       const text = statusText(current)
       if (text) setStatus(text)
       if (current.state === 'done') {
-        await refresh()
+        await refresh(query)
         return
       }
       if (current.state === 'error') {
@@ -149,11 +156,24 @@ export function ChatGptThreadsCard() {
         throw new Error(body.error || 'ChatGPT export could not be imported')
       }
       setStatus(`Imported ${body.imported || 0} ChatGPT threads.`)
-      await refresh()
+      await refresh(query)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'ChatGPT export could not be imported')
     } finally {
       setBusy(false)
+    }
+  }
+
+  const openThread = async (thread: ImportedThread) => {
+    if (busy || openingId) return
+    setOpeningId(thread.id)
+    setError('')
+    try {
+      await openChatGptThread(thread.id)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'ChatGPT thread could not be opened')
+    } finally {
+      setOpeningId('')
     }
   }
 
@@ -162,8 +182,7 @@ export function ChatGptThreadsCard() {
       <p className="text-[12px] font-medium text-slate-800">ChatGPT account threads</p>
       <p className="mt-1 text-[12px] leading-relaxed text-slate-600">
         ChatGPT does not give PBMP a live login to chatgpt.com history. Export your ChatGPT data, download the zip,
-        then upload that zip here. PBMP imports the conversation JSON and images automatically. After that, WhatsApp
-        can load a thread by the same title, for example Load thread AI Provider APIs Overview.
+        then upload that zip here. Click a thread to open its saved conversation, then add a new prompt. The reply follows that thread.
       </p>
       <label className="mt-2 flex h-8 cursor-pointer items-center rounded border border-slate-200 px-2 text-[12px] text-slate-700">
         <input
@@ -179,13 +198,39 @@ export function ChatGptThreadsCard() {
         />
         {busy ? 'Importing…' : 'Upload ChatGPT export zip'}
       </label>
+      <input
+        value={query}
+        onChange={(event) => {
+          const next = event.target.value
+          setQuery(next)
+          void refresh(next).catch((err) => {
+            setError(err instanceof Error ? err.message : 'ChatGPT threads could not be loaded')
+          })
+        }}
+        placeholder="Search imported threads"
+        className="mt-2 h-8 w-full rounded border border-slate-200 px-2 text-[12px] outline-none focus:border-brand-500"
+      />
       {error ? <p className="mt-2 text-[12px] text-red-700">{error}</p> : null}
       {status ? <p className="mt-2 text-[12px] text-slate-700">{status}</p> : null}
       {threads.length ? (
-        <p className="mt-2 text-[12px] leading-relaxed text-slate-600">
-          Imported: {threads.slice(0, 8).map((thread) => thread.title).join(', ')}
-          {threads.length > 8 ? ` +${threads.length - 8} more` : ''}
-        </p>
+        <div className="mt-2 max-h-56 space-y-1 overflow-y-auto">
+          {threads.map((thread) => {
+            const selected = conversation?.chatgptThreadId === thread.id
+            return (
+              <button
+                key={thread.id}
+                type="button"
+                disabled={Boolean(openingId)}
+                onClick={() => void openThread(thread)}
+                className={`block w-full rounded border px-2 py-1.5 text-left text-[12px] ${
+                  selected ? 'border-brand-500 bg-brand-50 text-brand-800' : 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                {openingId === thread.id ? 'Opening…' : thread.title}
+              </button>
+            )
+          })}
+        </div>
       ) : (
         <p className="mt-2 text-[12px] text-slate-500">No ChatGPT threads are imported yet.</p>
       )}

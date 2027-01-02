@@ -282,6 +282,9 @@ export function ChatPane() {
           <p className="truncate text-[12px] font-medium text-slate-700">
             {conversation?.title || 'New conversation for this tab'}
           </p>
+          {conversation?.chatgptThreadId ? (
+            <p className="truncate text-[11px] text-brand-700">Continuing imported ChatGPT thread</p>
+          ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-1">
           <button
@@ -361,13 +364,19 @@ export function ChatPane() {
                 message.role === 'user' ? 'bg-brand-500 text-white' : 'bg-slate-100 text-slate-700'
               }`}
             >
-              {message.imageData && (
+              {(message.images?.length
+                ? message.images
+                : message.imageData
+                  ? [{ url: message.imageData, name: message.imageName || 'upload' }]
+                  : []
+              ).map((image, imageIndex) => (
                 <img
-                  src={message.imageData}
-                  alt={message.imageName || 'upload'}
+                  key={`${message.id}-image-${imageIndex}`}
+                  src={image.url || ''}
+                  alt={image.name || 'upload'}
                   className="mb-2 max-h-48 w-full rounded object-contain"
                 />
-              )}
+              ))}
               {message.role === 'assistant' ? (
                 <>
                   <MarkdownView text={message.text} />

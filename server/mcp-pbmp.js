@@ -33,6 +33,15 @@ import {
   searchKnowledge,
 } from './mcp-records.js'
 import { researchTopic } from './research-client.js'
+import {
+  buildThreadContext,
+  getChatGptThread,
+  getChatGptThreadAsset,
+  openChatGptThread,
+  renderChatGptThread,
+  saveChatGptThreadTurn,
+  searchChatGptThreads,
+} from './chatgpt-thread-tools.js'
 import { browseWebsite } from './browser-client.js'
 import { runCodeTask } from './openhands-client.js'
 import {
@@ -914,6 +923,127 @@ server.registerTool(
     }, { pool })
     return jsonText(result)
   }),
+)
+
+server.registerTool(
+  'search_chatgpt_threads',
+  {
+    title: 'Search ChatGPT threads',
+    description: 'Search imported ChatGPT threads by title. Returns thread ids and titles. Does not answer the user.',
+    inputSchema: {
+      query: z.string().optional().describe('Title text to search. Empty returns the imported list.'),
+      limit: z.number().optional().describe('Maximum threads to return'),
+    },
+    annotations: READ,
+  },
+  async ({ query, limit }) => run('search_chatgpt_threads', { query, limit }, async () => jsonText(await searchChatGptThreads(pool, query || '', limit || 50))),
+)
+
+server.registerTool(
+  'get_chatgpt_thread',
+  {
+    title: 'Get one ChatGPT thread',
+    description: 'Extract one imported ChatGPT thread by id or exact title. Returns the stored messages. Does not write a new answer.',
+    inputSchema: {
+      thread_id: z.string().describe('Imported ChatGPT conversation id or exact title'),
+    },
+    annotations: READ,
+  },
+  async ({ thread_id }) => run('get_chatgpt_thread', { thread_id }, async () => {
+    const thread = await getChatGptThread(pool, thread_id)
+    if (!thread) return text('No imported ChatGPT thread matched that id or title.')
+    if (thread.ambiguous) return text(`Several ChatGPT threads match: ${thread.ambiguous.join(', ')}`)
+    return jsonText({
+      id: thread.id,
+      title: thread.title,
+      messages: renderChatGptThread(thread.messages).map((item) => ({
+        role: item.role,
+        text: item.text,
+        images: item.images,
+      })),
+    })
+  }),
+)
+
+server.registerTool(
+  'get_chatgpt_thread_asset',
+  {
+    title: 'Get one ChatGPT thread image',
+    description: 'Extract one stored image from an imported ChatGPT thread by asset id.',
+    inputSchema: {
+      asset_id: z.string().describe('Imported ChatGPT image asset id'),
+    },
+    annotations: READ,
+  },
+  async ({ asset_id }) => run('get_chatgpt_thread_asset', { asset_id }, async () => {
+    const asset = await getChatGptThreadAsset(pool, asset_id)
+    if (!asset) return text('No imported ChatGPT image matched that asset id.')
+    return jsonText({
+      assetId: asset.assetId,
+      mime: asset.mime,
+      filename: asset.filename,
+      bytes: asset.bytes.length,
+      url: `/api/chatgpt/assets/${encodeURIComponent(asset.assetId)}`,
+    })
+  }),
+)
+
+server.registerTool(
+  'open_chatgpt_thread',
+  {
+    title: 'Open a ChatGPT thread',
+    description: 'Bind one imported ChatGPT thread to a Workbench chat so the user can continue it.',
+    inputSchema: {
+      thread_id: z.string().describe('Imported ChatGPT conversation id'),
+      project_id: z.number().describe('Workbench project id'),
+    },
+    annotations: WRITE,
+  },
+  async ({ thread_id, project_id }) => run('open_chatgpt_thread', { thread_id, project_id }, async () => jsonText(await openChatGptThread(pool, {
+    threadId: thread_id,
+    projectId: project_id,
+  }))),
+)
+
+server.registerTool(
+  'build_thread_context',
+  {
+    title: 'Build ChatGPT thread context',
+    description: 'Prepare the opening and latest messages of one imported ChatGPT thread for the chat model.',
+    inputSchema: {
+      thread_id: z.string().describe('Imported ChatGPT conversation id or exact title'),
+    },
+    annotations: READ,
+  },
+  async ({ thread_id }) => run('build_thread_context', { thread_id }, async () => {
+    const thread = await getChatGptThread(pool, thread_id)
+    if (!thread) return text('No imported ChatGPT thread matched that id or title.')
+    if (thread.ambiguous) return text(`Several ChatGPT threads match: ${thread.ambiguous.join(', ')}`)
+    return jsonText({
+      id: thread.id,
+      title: thread.title,
+      context: buildThreadContext(renderChatGptThread(thread.messages)),
+    })
+  }),
+)
+
+server.registerTool(
+  'save_chatgpt_thread_turn',
+  {
+    title: 'Save a ChatGPT thread turn',
+    description: 'Save one new user prompt or assistant reply onto an imported ChatGPT thread.',
+    inputSchema: {
+      thread_id: z.string().describe('Imported ChatGPT conversation id'),
+      role: z.enum(['user', 'assistant']).describe('Who said this turn'),
+      text: z.string().describe('Turn text'),
+    },
+    annotations: WRITE,
+  },
+  async ({ thread_id, role, text: turnText }) => run('save_chatgpt_thread_turn', { thread_id, role }, async () => jsonText(await saveChatGptThreadTurn(pool, {
+    threadId: thread_id,
+    role,
+    text: turnText,
+  }))),
 )
 
 server.registerTool(

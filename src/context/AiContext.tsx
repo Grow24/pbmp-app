@@ -45,6 +45,7 @@ type AiContextValue = {
   setShowArchived: (value: boolean) => void
   loadWorkspace: () => Promise<void>
   selectConversation: (id: string) => Promise<void>
+  openChatGptThread: (threadId: string) => Promise<void>
   newChat: (temporary?: boolean) => Promise<void>
   keepChat: () => Promise<void>
   discardTemp: () => Promise<void>
@@ -201,6 +202,40 @@ export function AiProvider({ children }: { children: ReactNode }) {
     setRightTab('chat')
   }, [setRightTab])
 
+  const openChatGptThread = useCallback(async (threadId: string) => {
+    if (!project) throw new Error('Open a canvas before continuing a ChatGPT thread')
+    setError(null)
+    const response = await fetch(`/api/chatgpt/threads/${encodeURIComponent(threadId)}/open`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        projectId: project.id,
+        canvasSlug: selectedId,
+        tabSlug,
+        subtabSlug,
+        agentSlug,
+      }),
+    })
+    const body = await response.json().catch(() => ({}))
+    if (!response.ok || body.ok === false) {
+      throw new Error(body.error || 'ChatGPT thread could not be opened')
+    }
+    setConversation(body.conversation)
+    setMessages(Array.isArray(body.messages) ? body.messages : [])
+    setArtifacts(Array.isArray(body.artifacts) ? body.artifacts : [])
+    setActiveArtifact(body.artifacts?.[0] || null)
+    setConversations((prev) => {
+      if (prev.some((item) => item.id === body.conversation.id)) return prev
+      return [body.conversation, ...prev]
+    })
+    setAllChats((prev) => {
+      if (prev.some((item) => item.id === body.conversation.id)) return prev
+      return [body.conversation, ...prev]
+    })
+    setRightTab('chat')
+    setRightOpen(true)
+  }, [agentSlug, project, selectedId, setRightOpen, setRightTab, subtabSlug, tabSlug])
+
   const newChat = useCallback(
     async (temporary = false) => {
       if (!project) return
@@ -338,7 +373,7 @@ export function AiProvider({ children }: { children: ReactNode }) {
 
       try {
         let agentBody: { handled?: boolean; response?: string; conversationId?: string } | null = null
-        try {
+        if (!conversation?.chatgptThreadId) try {
           const agentResponse = await fetch('/api/ai/intentions', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -669,6 +704,7 @@ export function AiProvider({ children }: { children: ReactNode }) {
       setShowArchived,
       loadWorkspace,
       selectConversation,
+      openChatGptThread,
       newChat,
       keepChat,
       discardTemp,
@@ -716,6 +752,7 @@ export function AiProvider({ children }: { children: ReactNode }) {
       messages,
       moveConversation,
       newChat,
+      openChatGptThread,
       pinConversation,
       prefs,
       project,

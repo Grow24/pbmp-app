@@ -381,6 +381,18 @@ export async function ensureSchema() {
   await addColumn('ai_messages', 'trace_json', 'trace_json JSON NULL')
   await addColumn('whatsapp_inbound_jobs', 'reply_text', 'reply_text MEDIUMTEXT NULL')
   await addColumn('chatgpt_imported_messages', 'parts_json', 'parts_json MEDIUMTEXT NULL')
+  await addColumn('ai_messages', 'images_json', 'images_json MEDIUMTEXT NULL')
+  await addColumn('ai_messages', 'seq', 'seq BIGINT NOT NULL AUTO_INCREMENT UNIQUE')
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS chatgpt_workbench_threads (
+      chatgpt_conversation_id VARCHAR(80) PRIMARY KEY,
+      workbench_conversation_id CHAR(36) NOT NULL,
+      title VARCHAR(240) NOT NULL,
+      opened_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_chatgpt_workbench_conversation (workbench_conversation_id)
+    )
+  `)
 
   await pool.query(`
     CREATE TABLE IF NOT EXISTS chatgpt_imported_assets (

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { inspectLiteLLM, litellmHealthUrl, readChatConfig, readMediaConfig } from './ai-config.js'
+import { inspectLiteLLM, litellmHealthUrl, readChatConfig, readMediaConfig, resolveChatConfig } from './ai-config.js'
 
 test('chat stays on the direct provider when LiteLLM is not fully set', () => {
   const config = readChatConfig({
@@ -44,6 +44,28 @@ test('LiteLLM inspection reports a refused gateway', async () => {
   )
   assert.equal(result.ok, false)
   assert.equal(result.error, 'ECONNREFUSED')
+})
+
+test('chat falls back to the direct provider when LiteLLM is down', async () => {
+  const config = await resolveChatConfig(
+    {
+      AI_BASE_URL: 'https://api.openai.com/v1',
+      AI_API_KEY: 'direct-key',
+      AI_MODEL: 'gpt-4o-mini',
+      LITELLM_BASE_URL: 'http://127.0.0.1:4001/v1',
+      LITELLM_MASTER_KEY: 'gateway-key',
+    },
+    {},
+    async () => {
+      const error = new Error('fetch failed')
+      error.cause = { code: 'ECONNREFUSED' }
+      throw error
+    },
+  )
+  assert.equal(config.gateway, 'direct')
+  assert.equal(config.base, 'https://api.openai.com/v1')
+  assert.equal(config.key, 'direct-key')
+  assert.equal(config.model, 'gpt-4o-mini')
 })
 
 test('speech and images keep the direct provider key', () => {

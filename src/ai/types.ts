@@ -18,6 +18,7 @@ export type AiMessage = {
   text: string
   imageName?: string | null
   imageData?: string | null
+  images?: Array<{ assetId?: string; name?: string; url?: string }>
   createdAt?: string
   path?: InfoPath | null
 }
@@ -45,6 +46,8 @@ export type AiConversation = {
   updatedAt: string
   level?: string
   projectName?: string
+  chatgptThreadId?: string | null
+  chatgptThreadTitle?: string
 }
 
 export type AiAgent = {

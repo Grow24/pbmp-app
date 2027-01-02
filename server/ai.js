@@ -109,8 +109,18 @@ import {
 import {
   importChatGptAsset,
   importChatGptConversations,
-  listImportedChatGptThreads,
 } from './chatgpt-export.js'
+import {
+  buildThreadContext,
+  chatGptThreadSystemPrompt,
+  findChatGptLinkByWorkbench,
+  getChatGptThread,
+  getChatGptThreadAsset,
+  listChatGptLinks,
+  openChatGptThread,
+  saveChatGptThreadTurn,
+  searchChatGptThreads,
+} from './chatgpt-thread-tools.js'
 import {
   appendChatGptZipChunk,
   chatgptImportStatus,
@@ -125,7 +135,7 @@ import { browseWebsite, inspectBrowser, wantsBrowserTask } from './browser-clien
 import { inspectOpenHands, runCodeTask, wantsCodeTask } from './openhands-client.js'
 import { wantsStoredKnowledge } from './knowledge-rag.js'
 import { searchKnowledge } from './mcp-records.js'
-import { inspectLiteLLM, readChatConfig, readMediaConfig } from './ai-config.js'
+import { inspectLiteLLM, readChatConfig, readMediaConfig, resolveChatConfig } from './ai-config.js'
 import { inspectRouter, routeModel } from './model-router.js'
 import { inspectAgentStack } from './agent-stack.js'
 import {
@@ -253,8 +263,8 @@ function buildInfoPath({
   mcpNotes = [],
   routedModel = '',
   situation = '',
+  config = aiConfig(),
 }) {
-  const config = aiConfig()
   const provider = detectProvider(config)
   const modelName = routedModel || config.model
   const blocks = Array.isArray(context.blocks) ? context.blocks : []
@@ -340,6 +350,16 @@ function aiConfig() {
   return readChatConfig(process.env, runtimeOverrides())
 }
 
+async function liveChatConfig() {
+  return resolveChatConfig(process.env, runtimeOverrides())
+}
+
+function chatModelName(config, model) {
+  const selected = model || config.model
+  if (config.gateway === 'direct' && String(selected).startsWith('pbmp-')) return config.model
+  return selected
+}
+
 function mediaConfig() {
   return readMediaConfig(process.env, runtimeOverrides())
 }
@@ -370,7 +390,24 @@ function mapConversation(row) {
     updatedAt: row.updated_at,
     level: row.level || '',
     projectName: row.projectName || '',
+    chatgptThreadId: row.chatgpt_thread_id || null,
+    chatgptThreadTitle: row.chatgpt_thread_title || '',
   }
+}
+
+async function attachChatGptLinks(conversations) {
+  const list = Array.isArray(conversations) ? conversations : [conversations]
+  const links = await listChatGptLinks(pool)
+  const byWorkbench = new Map(links.map((item) => [item.workbenchConversationId, item]))
+  const attached = list.map((conversation) => {
+    const link = conversation?.id ? byWorkbench.get(conversation.id) : null
+    return {
+      ...conversation,
+      chatgptThreadId: link?.chatgptConversationId || conversation?.chatgptThreadId || null,
+      chatgptThreadTitle: link?.title || conversation?.chatgptThreadTitle || '',
+    }
+  })
+  return Array.isArray(conversations) ? attached : attached[0]
 }
 
 function menuTrailLabel(slug, bySlug, byId) {
@@ -399,7 +436,7 @@ async function listAllConversations(includeArchived = false) {
   const bySlug = new Map(items.map((item) => [item.slug, item]))
   const byId = new Map(items.map((item) => [item.id, item]))
   const projectName = new Map(projects.map((item) => [item.id, item.name]))
-  return rows.map((row) => {
+  return attachChatGptLinks(rows.map((row) => {
     const item = bySlug.get(row.canvas_slug)
     const tab =
       tabs.find((entry) => entry.slug === row.tab_slug && entry.menu_item_id === item?.id) ||
@@ -408,7 +445,7 @@ async function listAllConversations(includeArchived = false) {
     const menu = menuTrailLabel(row.canvas_slug, bySlug, byId)
     const level = [menu || row.canvas_slug || 'Workspace', tab?.label, sub?.label].filter(Boolean).join(' · ')
     return mapConversation({ ...row, level, projectName: projectName.get(row.project_id) || '' })
-  })
+  }))
 }
 
 function parseTrace(value) {
@@ -421,13 +458,28 @@ function parseTrace(value) {
   }
 }
 
+function parseImages(value) {
+  if (Array.isArray(value)) return value
+  if (typeof value === 'string' && value.trim()) {
+    try {
+      const parsed = JSON.parse(value)
+      if (Array.isArray(parsed)) return parsed
+    } catch {
+      return []
+    }
+  }
+  return []
+}
+
 function mapMessage(row) {
+  const images = parseImages(row.images_json)
   return {
     id: row.id,
     role: row.role,
     text: row.text,
     imageName: row.image_name,
     imageData: row.image_data,
+    images,
     createdAt: row.created_at,
     path: parseTrace(row.trace_json),
   }
@@ -787,11 +839,11 @@ async function listConversations(projectId, includeArchived = false) {
     ? 'SELECT * FROM ai_conversations WHERE project_id = ? AND temporary = 0 ORDER BY pinned DESC, updated_at DESC'
     : 'SELECT * FROM ai_conversations WHERE project_id = ? AND archived = 0 AND temporary = 0 ORDER BY pinned DESC, updated_at DESC'
   const [rows] = await pool.query(sql, [projectId])
-  return rows.map(mapConversation)
+  return attachChatGptLinks(rows.map(mapConversation))
 }
 
 async function listMessages(conversationId) {
-  const [rows] = await pool.query('SELECT * FROM ai_messages WHERE conversation_id = ? ORDER BY created_at, id', [
+  const [rows] = await pool.query('SELECT * FROM ai_messages WHERE conversation_id = ? ORDER BY seq, created_at, id', [
     conversationId,
   ])
   return rows.map(mapMessage)
@@ -1501,8 +1553,8 @@ function messageText(content) {
 }
 
 async function completeOpenAi({ messages, tools, signal, source = 'chat', model }) {
-  const config = aiConfig()
-  const selected = model || config.model
+  const config = await liveChatConfig()
+  const selected = chatModelName(config, model)
   const payload = { model: selected, messages }
   if (tools?.length) payload.tools = tools
   const response = await fetch(`${config.base}/chat/completions`, {
@@ -1536,8 +1588,8 @@ function chatAbortSignal(signal, timeoutMs = 120000) {
 }
 
 async function streamOpenAi({ messages, signal, model, timeoutMs = 120000 }) {
-  const config = aiConfig()
-  const selected = model || config.model
+  const config = await liveChatConfig()
+  const selected = chatModelName(config, model)
   const response = await fetch(`${config.base}/chat/completions`, {
     method: 'POST',
     headers: {
@@ -1559,7 +1611,20 @@ async function streamOpenAi({ messages, signal, model, timeoutMs = 120000 }) {
   return response.body
 }
 
-function buildModelMessages({ history, context, message, imageData, compact = false }) {
+function buildModelMessages({ history, context, message, imageData, compact = false, thread = null }) {
+  if (thread) {
+    const prior = history
+      .filter((item) => item.role === 'user' || item.role === 'assistant')
+      .filter((item) => !String(item.text || '').startsWith('I could not reach the configured model'))
+      .map((item) => ({ role: item.role, content: String(item.text || '') }))
+    const userContent = imageData
+      ? [
+          { type: 'text', text: message },
+          { type: 'image_url', image_url: { url: imageData } },
+        ]
+      : message
+    return [{ role: 'system', content: chatGptThreadSystemPrompt(thread) }, ...prior, { role: 'user', content: userContent }]
+  }
   if (compact) {
     const facts = summarizeContext(context).slice(0, 900)
     const system = [
@@ -1747,7 +1812,7 @@ export function registerAiRoutes(app) {
       project: resolved.project,
       projects: resolved.projects,
       trail: resolved.trail,
-      conversations,
+      conversations: await attachChatGptLinks(conversations),
       boundConversationId: bound?.id || null,
       ...publicCatalog(),
     })
@@ -1882,15 +1947,69 @@ export function registerAiRoutes(app) {
     })
   }
 
-  app.get('/api/chatgpt/threads', async (_req, res) => {
-    const threads = await listImportedChatGptThreads(pool, 40)
+  app.get('/api/chatgpt/threads', async (req, res) => {
+    const query = String(req.query.q || '').trim()
+    const threads = query
+      ? await searchChatGptThreads(pool, query, 200)
+      : await searchChatGptThreads(pool, '', 200)
     res.json({
       ok: true,
-      threads: threads.map((row) => ({
-        id: row.conversation_id,
-        title: row.title,
-      })),
+      threads,
     })
+  })
+
+  app.get('/api/chatgpt/threads/:id', async (req, res) => {
+    try {
+      const thread = await getChatGptThread(pool, req.params.id)
+      if (!thread) return res.status(404).json({ ok: false, error: 'ChatGPT thread was not found' })
+      if (thread.ambiguous) {
+        return res.status(409).json({ ok: false, error: 'Several ChatGPT threads match', titles: thread.ambiguous })
+      }
+      res.json({ ok: true, thread })
+    } catch (error) {
+      res.status(400).json({ ok: false, error: error?.message || 'ChatGPT thread could not be read' })
+    }
+  })
+
+  app.get('/api/chatgpt/assets/:assetId', async (req, res) => {
+    try {
+      const asset = await getChatGptThreadAsset(pool, req.params.assetId)
+      if (!asset) return res.status(404).json({ error: 'ChatGPT image was not found' })
+      res.setHeader('Content-Type', asset.mime || 'application/octet-stream')
+      res.setHeader('Cache-Control', 'private, max-age=3600')
+      res.send(asset.bytes)
+    } catch (error) {
+      res.status(400).json({ error: error?.message || 'ChatGPT image could not be read' })
+    }
+  })
+
+  app.post('/api/chatgpt/threads/:id/open', async (req, res) => {
+    try {
+      const opened = await openChatGptThread(pool, {
+        threadId: req.params.id,
+        projectId: Number(req.body?.projectId),
+        canvasSlug: req.body?.canvasSlug,
+        tabSlug: req.body?.tabSlug,
+        subtabSlug: req.body?.subtabSlug,
+        agentSlug: req.body?.agentSlug,
+      })
+      const [rows] = await pool.query('SELECT * FROM ai_conversations WHERE id = ?', [opened.conversationId])
+      if (!rows[0]) return res.status(404).json({ ok: false, error: 'Opened ChatGPT chat was not found' })
+      res.json({
+        ok: true,
+        created: opened.created,
+        threadId: opened.threadId,
+        conversation: await attachChatGptLinks(mapConversation(rows[0])),
+        messages: await listMessages(opened.conversationId),
+        artifacts: await listArtifacts(opened.conversationId),
+      })
+    } catch (error) {
+      res.status(error?.status || 400).json({
+        ok: false,
+        error: error?.message || 'ChatGPT thread could not be opened',
+        titles: error?.ambiguous || undefined,
+      })
+    }
   })
 
   app.post('/api/chatgpt/import', async (req, res) => {
@@ -1968,7 +2087,7 @@ export function registerAiRoutes(app) {
     const [rows] = await pool.query('SELECT * FROM ai_conversations WHERE id = ?', [req.params.id])
     if (!rows[0]) return res.status(404).json({ error: 'Conversation not found' })
     res.json({
-      conversation: mapConversation(rows[0]),
+      conversation: await attachChatGptLinks(mapConversation(rows[0])),
       messages: await listMessages(req.params.id),
       artifacts: await listArtifacts(req.params.id),
     })
@@ -1996,7 +2115,7 @@ export function registerAiRoutes(app) {
       ],
     )
     const [rows] = await pool.query('SELECT * FROM ai_conversations WHERE id = ?', [req.params.id])
-    res.json(mapConversation(rows[0]))
+    res.json(await attachChatGptLinks(mapConversation(rows[0])))
   })
 
   app.delete('/api/ai/conversations/:id', async (req, res) => {
@@ -2040,7 +2159,7 @@ export function registerAiRoutes(app) {
        LIMIT 30`,
       [q, q],
     )
-    res.json(rows.map(mapConversation))
+    res.json(await attachChatGptLinks(rows.map(mapConversation)))
   })
 
   async function askCommonChat(sender, imageData = '', latestQuestion = '') {
@@ -2188,6 +2307,9 @@ export function registerAiRoutes(app) {
   app.post('/api/ai/intentions', async (req, res) => {
     const message = String(req.body?.message || '').trim()
     if (!message) return res.status(400).json({ error: 'Message is required' })
+    if (req.body?.conversationId && await findChatGptLinkByWorkbench(pool, req.body.conversationId)) {
+      return res.json({ handled: false })
+    }
     const asked = wantsHarness(message)
       ? await askHarness(message, req.body?.conversationId)
       : await askAgent(message, req.body?.conversationId)
@@ -4589,7 +4711,7 @@ export function registerAiRoutes(app) {
       convoId = created.id
     } else if (replaceUserMessageId) {
       const [all] = await pool.query(
-        'SELECT id, created_at FROM ai_messages WHERE conversation_id = ? ORDER BY created_at, id',
+        'SELECT id, created_at FROM ai_messages WHERE conversation_id = ? ORDER BY seq, created_at, id',
         [convoId],
       )
       const index = all.findIndex((row) => row.id === replaceUserMessageId)
@@ -4614,7 +4736,8 @@ export function registerAiRoutes(app) {
         [randomUUID(), convoId, 'user', trimmed, image?.name || null, image?.dataUrl || null],
       )
       const [countRows] = await pool.query('SELECT COUNT(*) AS count FROM ai_messages WHERE conversation_id = ?', [convoId])
-      if (Number(countRows[0].count) <= 1) {
+      const linkedThread = await findChatGptLinkByWorkbench(pool, convoId)
+      if (!linkedThread && Number(countRows[0].count) <= 1) {
         await pool.query('UPDATE ai_conversations SET title=? WHERE id=?', [trimmed.slice(0, 80) || 'New conversation', convoId])
       }
       const from = [context.title || title, context.tab, context.subtab].filter(Boolean).join(' · ')
@@ -4640,6 +4763,13 @@ export function registerAiRoutes(app) {
     )
 
     const history = await listMessages(convoId)
+    const linkedThread = await findChatGptLinkByWorkbench(pool, convoId)
+    let threadHistory = history
+    if (linkedThread) {
+      const prior = history.filter((item) => item.role === 'user' || item.role === 'assistant')
+      if (prior.length && prior[prior.length - 1].role === 'user') prior.pop()
+      threadHistory = buildThreadContext(prior)
+    }
     const assistantId = randomUUID()
 
     req.setTimeout(180000)
@@ -4653,7 +4783,7 @@ export function registerAiRoutes(app) {
 
     const pathArgs = {
       context: { ...context, agentSlug },
-      historyCount: history.filter((item) => item.role === 'user' || item.role === 'assistant').length,
+      historyCount: threadHistory.filter((item) => item.role === 'user' || item.role === 'assistant').length,
       imageName: image?.name,
       mentions: tagged.map((person) => person.name),
       taggedCount: replaceUserMessageId ? 0 : tagged.length,
@@ -4664,14 +4794,16 @@ export function registerAiRoutes(app) {
     let full = ''
     let infoPath = buildInfoPath({ ...pathArgs, usedRemote: false })
     let mcpSession = null
+    let modelFailed = false
     try {
-      const config = aiConfig()
+      const config = await liveChatConfig()
+      pathArgs.config = config
       const routed = routeModel({
         message: trimmed,
         gateway: config.gateway,
         fallbackModel: config.model,
       })
-      pathArgs.routedModel = routed.alias
+      pathArgs.routedModel = chatModelName(config, routed.alias)
       pathArgs.situation = routed.situation
       let localRuntimeDown = ''
       if (isPrivateRuntime(routed.situation)) {
@@ -4687,19 +4819,23 @@ export function registerAiRoutes(app) {
         infoPath = buildInfoPath({ ...pathArgs, usedRemote: false, fallbackError: full })
         writeEvent(res, { type: 'path', path: infoPath })
       } else if (config.configured) {
-        mcpSession = await openMcpSession()
+        mcpSession = linkedThread ? { tools: [], failures: [], catalog: [], close: async () => {} } : await openMcpSession()
         const mcpNotes = mcpSession.failures.map((item) => `${item.name} did not connect (${item.error}).`)
+        if (linkedThread) mcpNotes.push(`Continuing imported ChatGPT thread ${linkedThread.title}.`)
         infoPath = buildInfoPath({ ...pathArgs, usedRemote: true, mcpNotes })
         writeEvent(res, { type: 'path', path: infoPath })
         const localChat = isPrivateRuntime(routed.situation)
         const messages = buildModelMessages({
-          history: history.filter((item) => item.id !== assistantId),
+          history: linkedThread
+            ? threadHistory
+            : history.filter((item) => item.id !== assistantId),
           context: { ...context, agentSlug, skillSlug },
           message: trimmed,
           imageData: image?.dataUrl,
           compact: localChat,
+          thread: linkedThread,
         })
-        if (wantsCodeTask(trimmed)) {
+        if (!linkedThread && wantsCodeTask(trimmed)) {
           writeEvent(res, { type: 'tool', name: 'run_code_task', status: 'start', detail: 'Calling run_code_task' })
           const coded = await runCodeTask(trimmed)
           const report = coded.ok
@@ -4719,7 +4855,7 @@ export function registerAiRoutes(app) {
           const last = messages[messages.length - 1]
           if (last?.role === 'user' && typeof last.content === 'string') last.content += codeNote
         }
-        if (wantsBrowserTask(trimmed)) {
+        if (!linkedThread && wantsBrowserTask(trimmed)) {
           writeEvent(res, { type: 'tool', name: 'browse_website', status: 'start', detail: 'Calling browse_website' })
           const browsed = await browseWebsite(trimmed)
           const report = browsed.ok
@@ -4739,7 +4875,7 @@ export function registerAiRoutes(app) {
           const last = messages[messages.length - 1]
           if (last?.role === 'user' && typeof last.content === 'string') last.content += browserNote
         }
-        if (wantsWebResearch(trimmed) && !wantsBrowserTask(trimmed) && !wantsCodeTask(trimmed)) {
+        if (!linkedThread && wantsWebResearch(trimmed) && !wantsBrowserTask(trimmed) && !wantsCodeTask(trimmed)) {
           writeEvent(res, { type: 'tool', name: 'research_topic', status: 'start', detail: 'Calling research_topic' })
           const researched = await researchTopic(trimmed)
           const report = researched.ok
@@ -4755,7 +4891,7 @@ export function registerAiRoutes(app) {
             report.slice(0, 8000) || 'GPT Researcher returned no report.',
           ].join('\n')
         }
-        if (wantsHarness(trimmed)) {
+        if (!linkedThread && wantsHarness(trimmed)) {
           writeEvent(res, { type: 'tool', name: 'main_agent', status: 'start', detail: 'Calling main_agent' })
           const asked = await askHarness(trimmed, convoId, 'desktop')
           const report = asked.status === 200
@@ -4774,7 +4910,7 @@ export function registerAiRoutes(app) {
           const last = messages[messages.length - 1]
           if (last?.role === 'user' && typeof last.content === 'string') last.content += harnessNote
         }
-        if (wantsPatternAgent(trimmed) && !wantsBrowserTask(trimmed) && !wantsCodeTask(trimmed) && !wantsWebResearch(trimmed) && !wantsHarness(trimmed)) {
+        if (!linkedThread && wantsPatternAgent(trimmed) && !wantsBrowserTask(trimmed) && !wantsCodeTask(trimmed) && !wantsWebResearch(trimmed) && !wantsHarness(trimmed)) {
           const toolName = patternToolName(trimmed)
           writeEvent(res, { type: 'tool', name: toolName, status: 'start', detail: `Calling ${toolName}` })
           let report = ''
@@ -4799,7 +4935,7 @@ export function registerAiRoutes(app) {
           const last = messages[messages.length - 1]
           if (last?.role === 'user' && typeof last.content === 'string') last.content += patternNote
         }
-        if (wantsStoredKnowledge(trimmed)) {
+        if (!linkedThread && wantsStoredKnowledge(trimmed)) {
           writeEvent(res, { type: 'tool', name: 'search_knowledge', status: 'start', detail: 'Calling search_knowledge' })
           const found = await searchKnowledge(trimmed, 5)
           const report = JSON.stringify(found)
@@ -4898,37 +5034,45 @@ export function registerAiRoutes(app) {
           }
         }
       } else {
+        modelFailed = Boolean(linkedThread)
         const connected = await activeMcpCount()
         const mcpNotes = connected
           ? [`${connected} MCP server${connected === 1 ? '' : 's'} connected. Tools stay idle until a model key is saved.`]
           : []
         infoPath = buildInfoPath({ ...pathArgs, usedRemote: false, mcpNotes })
         writeEvent(res, { type: 'path', path: infoPath })
-        full = localAssistantReply({
-          message: trimmed,
-          context: { ...context, agentSlug, skillSlug },
-          imageName: image?.name,
-          imageData: image?.dataUrl,
-        })
+        full = linkedThread
+          ? `The ChatGPT thread "${linkedThread.title}" is still open. The configured model is not available, so send the prompt again after a chat model key is saved.`
+          : localAssistantReply({
+              message: trimmed,
+              context: { ...context, agentSlug, skillSlug },
+              imageName: image?.name,
+              imageData: image?.dataUrl,
+            })
         await streamText(res, full)
       }
     } catch (error) {
+      modelFailed = true
       infoPath = buildInfoPath({ ...pathArgs, usedRemote: false, fallbackError: error.message })
       writeEvent(res, { type: 'path', path: infoPath })
-      const fallback = localAssistantReply({
-        message: trimmed,
-        context: { ...context, agentSlug, skillSlug },
-        imageName: image?.name,
-        imageData: image?.dataUrl,
-      })
-      const note = `I could not reach the configured model (${error.message}). Continuing with the canvas-aware assistant.\n\n`
+      const fallback = linkedThread
+        ? `The ChatGPT thread "${linkedThread.title}" is still open. Send the prompt again after the chat model is reachable.`
+        : localAssistantReply({
+            message: trimmed,
+            context: { ...context, agentSlug, skillSlug },
+            imageName: image?.name,
+            imageData: image?.dataUrl,
+          })
+      const note = linkedThread
+        ? `I could not reach the configured model (${error.message}). `
+        : `I could not reach the configured model (${error.message}). Continuing with the canvas-aware assistant.\n\n`
       full = note + fallback
       await streamText(res, full)
     } finally {
       if (mcpSession) await mcpSession.close()
     }
 
-    const supplied = runnableReply(trimmed)
+    const supplied = linkedThread ? '' : runnableReply(trimmed)
     if (supplied && !runnablePieces(trimmed).every((item) => full.includes(item.body))) {
       const extra = `\n\n${supplied}`
       full += extra
@@ -4939,6 +5083,16 @@ export function registerAiRoutes(app) {
       `INSERT INTO ai_messages (id, conversation_id, role, text, trace_json) VALUES (?,?,?,?,?)`,
       [assistantId, convoId, 'assistant', full, JSON.stringify(infoPath)],
     )
+    if (linkedThread && !modelFailed) {
+      try {
+        if (!replaceUserMessageId) {
+          await saveChatGptThreadTurn(pool, { threadId: linkedThread.chatgptConversationId, role: 'user', text: trimmed })
+        }
+        await saveChatGptThreadTurn(pool, { threadId: linkedThread.chatgptConversationId, role: 'assistant', text: full })
+      } catch (error) {
+        console.error('ChatGPT thread turn could not be stored', error?.message || error)
+      }
+    }
     const artifacts = await insertArtifacts(convoId, assistantId, full)
     writeEvent(res, { type: 'done', conversationId: convoId, messageId: assistantId, artifacts, path: infoPath })
     res.end()
