@@ -265,6 +265,7 @@ function buildInfoPath({
   routedModel = '',
   situation = '',
   config = aiConfig(),
+  threadTitle = '',
 }) {
   const provider = detectProvider(config)
   const modelName = routedModel || config.model
@@ -283,14 +284,18 @@ function buildInfoPath({
     {
       n: 2,
       title: `MySQL · ${mysqlLabel()}`,
-      detail: `Looked up this conversation in ai_conversations / ai_messages (${historyCount} prior turn${historyCount === 1 ? '' : 's'}). Canvas facts on the request came from content_items.`,
+      detail: threadTitle
+        ? `Looked up this conversation in ai_conversations / ai_messages (${historyCount} prior turn${historyCount === 1 ? '' : 's'}). This chat is continuing the imported ChatGPT thread "${threadTitle}".`
+        : `Looked up this conversation in ai_conversations / ai_messages (${historyCount} prior turn${historyCount === 1 ? '' : 's'}). Canvas facts on the request came from content_items.`,
     },
     {
       n: 3,
-      title: 'Canvas facts attached',
-      detail: titles.length
-        ? `${blocks.length} block${blocks.length === 1 ? '' : 's'} sent as context: ${titles.join(', ')}${blocks.length > titles.length ? '…' : ''}.`
-        : 'No structured canvas blocks were attached this turn.',
+      title: threadTitle ? 'ChatGPT thread history attached' : 'Canvas facts attached',
+      detail: threadTitle
+        ? `${historyCount} earlier thread message${historyCount === 1 ? '' : 's'} sent as context. Dashboard canvas facts were not used for this reply.`
+        : titles.length
+          ? `${blocks.length} block${blocks.length === 1 ? '' : 's'} sent as context: ${titles.join(', ')}${blocks.length > titles.length ? '…' : ''}.`
+          : 'No structured canvas blocks were attached this turn.',
     },
   ]
 
@@ -298,7 +303,9 @@ function buildInfoPath({
     steps.push({
       n: 4,
       title: provider.label,
-      detail: `Called ${config.base}/chat/completions · model ${modelName}${situation ? ` · situation ${situation}` : ''}. Sent: system prompt (PBMP role + canvas facts), last ${Math.min(historyCount, 16)} turns, this question${imageName ? `, and image ${imageName}` : ''}. Did not send DB passwords or other users' chats.`,
+      detail: threadTitle
+        ? `Called ${config.base}/chat/completions · model ${modelName}${situation ? ` · situation ${situation}` : ''}. Sent: system prompt for the imported ChatGPT thread, ${historyCount} earlier thread message${historyCount === 1 ? '' : 's'}, this question${imageName ? `, and image ${imageName}` : ''}. Did not send DB passwords or other users' chats.`
+        : `Called ${config.base}/chat/completions · model ${modelName}${situation ? ` · situation ${situation}` : ''}. Sent: system prompt (PBMP role + canvas facts), last ${Math.min(historyCount, 16)} turns, this question${imageName ? `, and image ${imageName}` : ''}. Did not send DB passwords or other users' chats.`,
     })
   } else if (fallbackError) {
     steps.push({
@@ -1631,6 +1638,7 @@ function buildModelMessages({ history, context, message, imageData, compact = fa
     const system = [
       'You are the PBMP workbench assistant running on a local model.',
       'Answer in one short reply. Use a canvas fact only when it helps the question.',
+      'Always reply in English. If the user writes in Hindi or another language, still answer in English.',
       facts,
     ].join('\n')
     const prior = history
@@ -1654,6 +1662,7 @@ function buildModelMessages({ history, context, message, imageData, compact = fa
     'When asked to run JavaScript or draw on the canvas, include one ```javascript fenced block. It runs in a sandbox. Use pbmp.table(rows), pbmp.text(value), pbmp.html(html), or pbmp.canvas(width, height). console.log is shown under the result.',
     'When asked to create or run a program in Python, PHP, or Java, include one fenced block in that language. If it needs values from the user, do not hardcode them. Start the block with a comment exactly like `# pbmp-inputs: First number | Second number` (use `// pbmp-inputs:` in PHP and Java). Read one stdin line per input, in that order, and print only the result. A square needs one number. Addition, multiplication, and division need two. For division by zero, print "Cannot divide by zero". For Java, use a public class named Main. The workbench shows those input boxes on the card and runs the program after Run is pressed. Do not describe the result as if you already ran it.',
     'Keep everyday answers concise unless the user asks for a full write-up.',
+    'Always reply in English. If the user writes in Hindi or another language, still answer in English.',
     skillLine(context),
     '',
     summarizeContext(context),
@@ -2203,6 +2212,7 @@ export function registerAiRoutes(app) {
             : [
               'You are ChatGPT on the common OpenAI account, reached through a PBMP WhatsApp pipe.',
               'Answer the latest user message. Keep the reply suitable for WhatsApp.',
+              'Always reply in English. If the user writes in Hindi or another language, still answer in English.',
               'Write the reply in the order it should be sent.',
               'When an image belongs in the reply, put that image on its own line as GENERATE_IMAGE: followed by a detailed image prompt.',
               'You may write text before, between, and after those image lines, and you may include more than one image line.',
@@ -2591,11 +2601,12 @@ export function registerAiRoutes(app) {
             ? [
               'You are ChatGPT on the common OpenAI account, reached through a PBMP WhatsApp pipe.',
               'Answer the collected material. Keep the reply suitable for WhatsApp.',
+              'Always reply in English. If the user writes in Hindi or another language, still answer in English.',
               'Write the reply in the order it should be sent.',
               'When an image belongs in the reply, put that image on its own line as GENERATE_IMAGE: followed by a detailed image prompt.',
               'Do not invent stored PBMP business figures.',
             ].join(' ')
-            : 'You are the LLM reached through PBMP WhatsApp. Answer the collected material. Keep the reply suitable for WhatsApp.',
+            : 'You are the LLM reached through PBMP WhatsApp. Answer the collected material. Keep the reply suitable for WhatsApp. Always reply in English. If the user writes in Hindi or another language, still answer in English.',
         },
         { role: 'user', content },
       ],
@@ -4790,6 +4801,7 @@ export function registerAiRoutes(app) {
       taggedCount: replaceUserMessageId ? 0 : tagged.length,
       routedModel: '',
       situation: '',
+      threadTitle: linkedThread?.title || '',
     }
 
     let full = ''

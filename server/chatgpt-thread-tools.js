@@ -59,7 +59,7 @@ export function renderChatGptThread(messages = []) {
   })
 }
 
-export function buildThreadContext(messages = [], { maxMessages = 40, maxChars = 48000 } = {}) {
+export function buildThreadContext(messages = [], { maxMessages = 200, maxChars = 180000 } = {}) {
   const rows = (Array.isArray(messages) ? messages : [])
     .filter((item) => item.role === 'user' || item.role === 'assistant')
     .filter((item) => !isUnreachableModelReply(item.text))
@@ -89,7 +89,10 @@ export function chatGptThreadSystemPrompt(thread) {
     'Use the earlier messages, decisions, and unfinished work from this thread.',
     'Answer the latest user message from that thread context.',
     'If the thread does not contain a fact, say so. Do not invent earlier decisions.',
+    'If later messages update an earlier decision, follow the later update.',
+    'If the thread discusses more than one server or ownership arrangement, keep those distinctions.',
     'Keep the reply suitable for the PBMP Workbench chat.',
+    'Always reply in English. If the user writes in Hindi or another language, still answer in English.',
   ].join(' ')
 }
 

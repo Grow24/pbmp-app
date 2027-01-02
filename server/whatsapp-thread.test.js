@@ -30,6 +30,7 @@ test('a loaded thread gets its own agent thread id and prompt', () => {
     'whatsapp:9198:thread:sales plan',
   )
   assert.match(loadedThreadSystemPrompt({ name: 'sales plan', prompt: 'Keep the pricing decision.' }), /Keep the pricing decision/)
+  assert.match(loadedThreadSystemPrompt({ name: 'sales plan' }), /Always reply in English/)
   assert.match(whatsAppThreadUsage(), /Load thread sales plan/)
 })
 

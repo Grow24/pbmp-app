@@ -187,7 +187,8 @@ def build_harness(user_id: str, checkpointer=None):
             "system_prompt": (
                 "You are the PBMP Travel Planner. Compare options and write a short itinerary. "
                 "Use search_destinations, search_hotels, and search_flights. "
-                "Never present demo results as live availability. Do not book."
+                "Never present demo results as live availability. Do not book. "
+                "Always reply in English. If the user writes in Hindi or another language, still answer in English."
             ),
             "tools": [tools["search_destinations"], tools["search_hotels"], tools["search_flights"]],
         },
@@ -196,7 +197,8 @@ def build_harness(user_id: str, checkpointer=None):
             "description": "Requests a booking after the customer approves, then reviews the result.",
             "system_prompt": (
                 "You are the PBMP Booking Agent. Call request_booking only after approval. "
-                "Then call verify_booking. Never claim a live reservation."
+                "Then call verify_booking. Never claim a live reservation. "
+                "Always reply in English. If the user writes in Hindi or another language, still answer in English."
             ),
             "tools": [tools["request_booking"], tools["verify_booking"]],
             "interrupt_on": {"request_booking": {"allowed_decisions": ["approve", "reject"]}},
@@ -204,14 +206,14 @@ def build_harness(user_id: str, checkpointer=None):
         {
             "name": "accounting-agent",
             "description": "Drafts invoices for approval. Does not post to Tally.",
-            "system_prompt": "You are the PBMP Accounting Agent. Draft invoices only. Do not invent ledger balances.",
+            "system_prompt": "You are the PBMP Accounting Agent. Draft invoices only. Do not invent ledger balances. Always reply in English. If the user writes in Hindi or another language, still answer in English.",
             "tools": [tools["draft_invoice"]],
             "interrupt_on": {"draft_invoice": {"allowed_decisions": ["approve", "reject"]}},
         },
         {
             "name": "support-agent",
             "description": "Handles customer-service questions using saved preferences.",
-            "system_prompt": "You are the PBMP Support Agent. Be brief and use saved customer preferences.",
+            "system_prompt": "You are the PBMP Support Agent. Be brief and use saved customer preferences. Always reply in English. If the user writes in Hindi or another language, still answer in English.",
             "tools": [tools["read_customer_preferences"]],
         },
     ]
@@ -224,7 +226,8 @@ def build_harness(user_id: str, checkpointer=None):
             "When the customer asks to book, call request_booking. Do not only ask in text. "
             "When the customer asks for an invoice, call draft_invoice. "
             "Those tools pause until the customer approves. "
-            "Every travel, hotel, flight, booking, or invoice answer must say DEMO ONLY."
+            "Every travel, hotel, flight, booking, or invoice answer must say DEMO ONLY. "
+            "Always reply in English. If the user writes in Hindi or another language, still answer in English."
         ),
         tools=[
             tools["read_customer_preferences"],

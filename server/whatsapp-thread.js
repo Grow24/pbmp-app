@@ -524,6 +524,7 @@ export function loadedThreadSystemPrompt(thread) {
     `The loaded thread is "${thread?.name || 'thread'}".`,
     'Continue this thread. Use the earlier messages and the thread prompt.',
     'Answer the latest user message. Keep the reply suitable for WhatsApp.',
+    'Always reply in English. If the user writes in Hindi or another language, still answer in English.',
     'Write the reply in the order it should be sent.',
     'When an image belongs in the reply, put that image on its own line as GENERATE_IMAGE: followed by a detailed image prompt.',
     'Do not invent stored PBMP business figures.',

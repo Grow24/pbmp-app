@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   buildThreadContext,
+  chatGptThreadSystemPrompt,
   getChatGptThread,
   isUnreachableModelReply,
   openChatGptThread,
@@ -95,6 +96,20 @@ test('search and get extract one imported ChatGPT thread', async () => {
     { role: 'assistant', text: 'I could not reach the configured model (fetch failed). Continuing with the saved thread history.' },
   ])
   assert.equal(cleaned.some((item) => isUnreachableModelReply(item.text)), false)
+  const longThread = Array.from({ length: 58 }, (_, index) => ({
+    role: index % 2 ? 'assistant' : 'user',
+    text: index === 13
+      ? 'Existing server transfer: Not permitted. I have purchased a server from Hetzner and successfully connected it to Coolify.'
+      : `Thread message ${index + 1} ${'detail '.repeat(400)}`,
+  }))
+  const kept = buildThreadContext(longThread)
+  assert.equal(kept.length, 58)
+  assert.equal(kept.some((item) => item.text.includes('connected it to Coolify')), true)
+  assert.equal(kept.some((item) => /Middle of the thread is omitted/.test(item.text)), false)
+})
+
+test('a continued ChatGPT thread is instructed to reply in English', () => {
+  assert.match(chatGptThreadSystemPrompt({ title: 'AI Provider APIs Overview' }), /Always reply in English/)
 })
 
 test('open binds the thread and save stores the next turn', async () => {
